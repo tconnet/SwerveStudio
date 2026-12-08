@@ -91,7 +91,6 @@ const TABLES = {
       "Sling ID": ["sling_id", "text"],
       "Sling Category": ["sling_category", "text"],
       "Analytics Category": ["analytics_category", "text"],
-      "Deal ID": ["deal_id", "text"],
     },
     extra: { licensor_id: licensorLink("Distributor") },
     lookups: ["genres", "countries"],
