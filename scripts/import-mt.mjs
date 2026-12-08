@@ -99,6 +99,10 @@ const TABLES = {
       const errs = commonChecks(get, lk, {
         synopsis: "Synopsis", shortSynopsis: "Short Synopsis (< 110 Char)", country: "Country of Origin",
       });
+      const guid = get("Title GUID");
+      if (!UUID.test(guid)) errs.push(`Title GUID "${guid}" is not a valid GUID`);
+      const seriesGuid = get("Series GUID");
+      if (seriesGuid && !UUID.test(seriesGuid)) errs.push(`Series GUID "${seriesGuid}" is not a valid GUID`);
       const type = get("Type");
       if (type && !TITLE_TYPES.includes(type)) errs.push(`Type "${type}" not in ${TITLE_TYPES.join(", ")}`);
       const cat = get("Sling Category");
@@ -215,9 +219,9 @@ function runSupabase(cliArgs, opts = {}) {
   }
 }
 function dbQuery(sqlText) {
-  const out = runSupabase(["db", "query", `--remote=${SUPABASE_DB_URL}`, "--read-only", sqlText],
+  const out = runSupabase(["db", "query", `--remote=${SUPABASE_DB_URL}`, "--read-only", "--output-format=json", sqlText],
     { stdio: ["ignore", "pipe", "pipe"] });
-  return JSON.parse(out).rows;
+  const parsed = JSON.parse(out); return Array.isArray(parsed) ? parsed : parsed.rows;
 }
 const LOOKUP_SQL = {
   genres: ["select name as v from public.genres", (v) => v],
@@ -340,7 +344,7 @@ const dir = mkdtempSync(join(tmpdir(), "mt-import-"));
 const file = join(dir, "import.sql");
 writeFileSync(file, sql);
 try {
-  runSupabase(["db", "query", `--remote=${SUPABASE_DB_URL}`, "-f", file, "--yes"], { stdio: ["ignore", "pipe", "pipe"] });
+  runSupabase(["db", "query", `--remote=${SUPABASE_DB_URL}`, "-f", file, "--yes", "--output-format=json"], { stdio: ["ignore", "pipe", "pipe"] });
   console.log(`✅ Upserted into ${cfg.table}`);
 
   // Rows whose sheet licensor isn't in public.licensors end up with no licensor.
