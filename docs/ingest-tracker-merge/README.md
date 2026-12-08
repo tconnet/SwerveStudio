@@ -38,8 +38,16 @@ cannot pick them up. Written 2026-12-08 on branch `tconnet/ingest-tracker-merge`
    queue in tracker PR #14, which isn't deployed. Also the activity cap, the polling live-update loop,
    the ID counters, the mock schedules, the operator list and the tracker's own Studio API client.
 
-Order of work: fix the Type writer in the ingest platform and settle the four constraint rules with
-Javi *before* building tables. Otherwise a third of the tracker's items have no title to join to.
+Order of work (decided 2026-12-08):
+
+1. Merge tracker PR #14 now, separately from this design.
+2. Fix the Type writer in the ingest platform (tconnet/swerve-ingest-platform#15).
+3. Add the missing licensors to the Master Tracker.
+4. Settle Q1–Q4 with Javi.
+5. Only then migrate, into **Javi's** project: one database, or it isn't a merge. Your Supabase
+   project stays the development project.
+
+Migrating earlier would leave a third of the tracker's items with no title to join to.
 
 ---
 
@@ -65,9 +73,10 @@ Corrections to the brief:
   and the live tracker loses writes today.
 - **Work items, stage events and holds are ledger tables, not tracker data.** The tracker only sees
   their shadow, as failure reports. They are covered in §2 and §3 as a mirror.
-- **"109 licensors against 3,376 rows in that tab":** the Licensors tab has 110 rows. I couldn't
-  find where 3,376 came from. The nearest number is 3,322, the imported titles whose licensor
-  matched exactly.
+- **Don't use the sheet's grid size as a row count.** The Licensors tab has **110** rows, not 3,376.
+  3,376 was read off the sheet's grid metadata, which counts allocated rows, not populated ones. The
+  same misreading produced "~9,000 titles"; the real number is 8,518 validated rows (9,450 populated
+  rows, of which 932 have no GUID or Title). Count populated rows from the values instead.
 - **Rows the importer never considers:** 932 of the Titles tab's 9,450 rows have no Title GUID or no
   Title, and are skipped silently before validation. The 8,518 is what is left after that.
 
@@ -288,16 +297,18 @@ which is a licensor that doesn't exist in its database.
    32% of tracker items (479 of 1,511) have no title row: 450 rejected for Type, and 29 MTN items
    not in the sheet yet. Every derived fact the tracker would take from Studio would read as missing
    for them: has a title record, series, rating, licensor.
-2. **One fix is ours and independent of Javi:** `tracker_titles.py` must stop writing `category`
-   into Type. It should write `Series` (SST/MTN items are episodes of a show; the 1,032 other
+2. **One fix is ours and independent of Javi** (tconnet/swerve-ingest-platform#15):
+   `tracker_titles.py` must stop writing `category` into Type. It should write `Series` (SST/MTN items are episodes of a show; the 1,032 other
    pipeline rows in the sheet carry `Series` or `Event`). Then the 450 rows need correcting. Those are
    machine-written values, not a deliberate convention like the GUID suffixes.
 3. **The rest are Javi's decisions on shared tables** (§6, Q1–Q4). The data suggests widening Rating
    to allow `NR`, moving the 250-character synopsis limit to delivery-time validation, and revisiting
    the ad-break storage format. On that last one, Studio's constraint contradicts both the 12-04
    meeting and the wiki's storage spec.
-4. **Licensors:** 28 licensors need adding, plus aliases for `Vox`, `Locked On` and
-   `Newsgirls`. Whether aliases are a table or a sheet cleanup is Javi's call.
+4. **Licensors: a Master Tracker gap, not a Studio one.** The 28 missing licensors, including
+   Meidas Touch Network (888 titles, one of our own channels), Audacy, Blue Wire and Huberman Lab,
+   are absent from the Licensors tab. Trey owns that fix, whatever Javi decides. Aliases for `Vox`,
+   `Locked On` and `Newsgirls` are Q5.
 
 ## 5. What the merge makes obsolete
 
@@ -333,8 +344,9 @@ Muse uses (it needs a new home, R5).
   drop-frame counting differs. (382 rows)
 - **Q4 Type:** keep the four values? Fixing the writer covers 450 of 451 rows, so the enum can stay.
   But SST/MTN podcasts may want a `Podcast` type. Sling Category already has `Podcasts`.
-- **Q5 Licensors:** add the 28 missing licensors (MTN, Huberman Lab, Audacy, Blue Wire, …), and
-  decide how aliases work.
+- **Q5 Licensor aliases:** how should `Vox` (a code), `Locked On` and `Newsgirls` map? The 28 missing
+  licensors are not Javi's question: they are missing from the Master Tracker's Licensors tab, and
+  Trey is adding them.
 - **Q6 `title_platforms`:** should the Frequency sync maintain the `frequency` platform row? Its
   `updated_source` check (`app`, `api`, `vod`, `import`) has no value for a sync. `title_platforms`
   also needs a title row, which suffixed GUIDs and rejected titles don't have.
@@ -343,11 +355,14 @@ Muse uses (it needs a new home, R5).
 - **Q9 New writer:** the mini gets a database role (`ingest_mini`) in Javi's project. It is least
   privilege, never holds the service-role key, and can't change tracker or title data.
 
-### Open questions for you
+### Decided
 
-- **Q10 Whose project is production?** The design targets your Supabase project, where the data is
-  imported. Javi's repo holds the migrations. Where do these tables actually go, and who runs them?
-- **Q11 The 3,376-row figure** for the Licensors tab: where did it come from? The tab has 110 rows.
+- **Q10 Target project:** Javi's, after Q1–Q4 are settled. Studio already lives there, and one
+  database is the point. Trey's project stays the development project.
+- **Q11 The 3,376 figure** was grid metadata, not populated rows (see §0). The tab has 110 rows.
+- **Tracker PR #14** merges now, independent of this design. The live tracker loses concurrent
+  updates (19 of 100 in a two-process test).
+- **The Type writer bug** is filed as tconnet/swerve-ingest-platform#15, independent of the merge.
 
 ### Risks
 
