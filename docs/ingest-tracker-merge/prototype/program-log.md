@@ -52,3 +52,28 @@ score at the last kept commit.
 - Every pass rewrites every title, which is O(ledger) per pass. Fine for fixtures, not for 1,500
   live items every 2 s.
 - A slow, black-holed Studio host wasn't tested, only a refused port.
+
+---
+
+# Second loop (2026-12-09)
+
+## Re-freeze
+
+The spec changed, so `eval.test.mjs` was rewritten once and re-frozen at commit `180bd42`
+(sha256 `e8d98d5d07d578a7ffd13a68cf937a1d036adbb4692fad1b04d872ecc171b90a`).
+**The first freeze, `fbd323f` (7 scenarios, blob `698d25da`), is superseded by `180bd42`.** Scores
+below are out of 10 and are not comparable with the 7/7 above.
+
+- S1-S7 are carried over verbatim (same bodies, same synthetic `PROTO-` fixtures). Only the header,
+  imports, teardown and the score line changed. Teardown now deletes state rows in chunks of 40.
+- S8 two concurrent syncs, no duplicate rows (sampled every 100 ms while running, and again after).
+- S9 a host that accepts the TCP connection and never answers. Bounds: gives up within 8 s, retries
+  within 6 s of giving up, stays up, exits 0 within 4 s of SIGTERM while a retry is in flight.
+- S10 the HTML page in a headless browser. No browser library is a project dependency, so the eval
+  drives the Chromium headless shell already on this machine (Playwright's cache) over the DevTools
+  protocol, with a signed-in `PROTO-` fixture user (`proto-<run>@swerve.tv`, created and deleted by
+  the eval). If no browser is found S10 is left out of the score, not stubbed.
+- Before the freeze the draft was run once against the old implementation to debug the harness
+  (S10 rendered the real page, S8 saw duplicates on 40/40 titles, S9 failed on no give-up). That run
+  is not the baseline.
+- The eval's hash is verified before every run. After this commit the file is not edited.
