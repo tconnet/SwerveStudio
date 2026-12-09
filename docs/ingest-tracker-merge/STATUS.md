@@ -3,6 +3,18 @@
 Coordination notes for the work in [README.md](README.md). Newest first.
 Each entry says what was run and what it returned. "Unverified" means not checked.
 
+## 2026-12-09: pipeline prototype (autoresearch loop): 7/7
+
+- Branch `tconnet/pipeline-prototype` (worktree `../swervestudio-pipeline-prototype`), from
+  `origin/main`, so the Deal ID workaround isn't in it. Pushed to `fork` only.
+- Files are in `docs/ingest-tracker-merge/prototype/` on that branch: `eval.test.mjs` (frozen at
+  `fbd323f`), `prototype.mjs`, `program.md`, `program-log.md`, `prototype_schema.sql`. Views are at
+  `/pipeline-prototype` and `/api/pipeline-prototype`.
+- One table, `prototype_pipeline_state`, in dev project `inltgbnnccsinqvyygnr` only, with RLS
+  and explicit write grants. Drop it with `drop table public.prototype_pipeline_state`.
+- First schema limit: upsert is impossible without a unique key on `title_id`. The loop
+  worked around it with delete-then-insert, which is non-atomic.
+
 ## 2026-12-09
 
 Owner reordering: backing up the production branch is now the top item, ahead of #15.
