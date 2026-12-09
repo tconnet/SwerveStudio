@@ -3,6 +3,108 @@
 Coordination notes for the work in [README.md](README.md). Newest first.
 Each entry says what was run and what it returned. "Unverified" means not checked.
 
+## 2026-12-09
+
+Owner reordering: backing up the production branch is now the top item, ahead of #15.
+
+### Top item: production commits that exist only on the mini: PARTLY MITIGATED, decision pending
+
+Measured on the mini with `git rev-list --not --remotes=origin` after a fetch:
+
+- **148** commits on `codex/production-ingest-integration` are on no GitHub ref. The
+  oldest is `d849d27`, 2026-12-02 15:44 PST. Counting every local branch, **156**.
+- The M5 encrypted archive (2026-11-23) covers 23 commits ending at `4ac8043`. That
+  commit is an ancestor of the GitHub ref `40c9e6b`, so those 23 are **already on
+  GitHub**. The archive adds nothing for commits.
+- The stash `stash@{0}` (`4c11ed0`) is on GitHub as `backup/stash-2026-11-16-renderer-edits`.
+
+**What drove the 2026-11-23 "no push" decision.** The 11-23 record itself (issue #2
+comment, and `reports/project-inventory-coordinator-handoff-2026-11-22.md` in
+swerve-ops-records, hash matching the issue) gives no reason beyond "a push requires
+separate authorization". The substantive reasons are in
+`reports/review-plan-repo-exposure-2026-12-02.md`:
+
+1. **Secrets.** A push publishes all reachable history. The review required a complete
+   gitleaks-style scan of every commit being pushed and the stash before any push. The
+   plan it reviewed claimed "the secrets scan is clean". The review said that scan's
+   coverage wasn't established. No scan report exists in swerve-ops-records, and no
+   scanner is installed on the mini or the MacBook.
+2. **Branch protection.** The review also required protecting `main` and the production
+   ref. GitHub refuses that for this repo: `GET .../branches/main/protection` returns
+   403 "Upgrade to GitHub Pro or make this repository public". As written, this gate
+   can't be met on the current plan.
+3. **Not the reason, but relevant:** the 12-02 plan records that the production branch
+   was pushed at 15:09 PST on 12-02 by an unidentified pusher (reflog "update by push").
+   So GitHub already holds history up to `40c9e6b` that, per the review, was never scanned
+   to its standard.
+
+**Done today, within the approved #15 route:** `~/Dev/swerve-ingest-platform-mini` on the
+MacBook is an SSH clone of the mini's production repo. Its only remote is the mini, with
+the push URL disabled. All 156 mini-only commits are present (each checked with
+`git cat-file -e`) and `git fsck --connectivity-only` is clean. The MacBook has FileVault
+on. This is a second copy on a second machine, taken 2026-12-09. It is not an archive:
+it doesn't update by itself and isn't backup media.
+
+### Step 2: issue #15: FIX READY, not deployed
+
+- The bug is still active. The live Titles tab now has **489** rows with a feed
+  category in Type: 243 `Sports`, 202 `News/Politics`, 38 `Politics`,
+  6 `Sports/Football`. It had 450 on 12-08. Read 2026-12-09 through the tracker's
+  read-only Sheets credentials, using values rather than grid size (8,587 populated rows).
+- **All 489 are episodic.** Every one has a Series Title and both S# and E#. That holds
+  across MTN, the SST licensors (Jomboy, Blue Wire, Audacy, Bleav, Vox, College Sports
+  Co, Fanatics) and the 2 Huberman Lab rows. No lane is non-episodic, so `Series` fits.
+- Combat replays never pass through this writer. Its only caller is
+  `ingest_service.py:1782`, and "replay" in that file means the outbox replay command.
+  "Combat is Event" applies to rows added by hand, not to this fix.
+- Other Type values outside the allowed list, not caused by #15: `Podcast` 1 row,
+  blank 2 rows.
+- Fix: commit `8373ec7` on `tconnet/issue-15-title-type` in the MacBook clone, on top
+  of production `54d50a4`. Column C becomes the constant `Series`, and
+  `build_title_values` refuses any value outside `TITLE_TYPES` (the same list as Studio's
+  `titles_type_chk`). Outbox entries build their row at write time, so queued entries
+  get the fix too.
+- Tests on the MacBook: `test_tracker_titles*` ran 51, OK (baseline 49, OK). The six
+  other modules that import the writer ran 268 with 1 failure,
+  `test_real_transition_asset_plan_package_upload_and_hub_append`. The same test fails
+  on the unmodified baseline: it needs `~/Dev/tools/swerve-cc-inject`, which this
+  MacBook doesn't have. The full suite has not been run, and nothing has been run on the mini.
+- **Not deployed.** It needs the owner's final yes on `Series`, plus approval to apply
+  the patch to the production checkout and restart the ingest service.
+  Correcting the 489 rows is a separate Master Tracker edit and needs per-change approval.
+
+### Javi's 6 commits (origin/main `7f5b38f`..`75e39f6`, 2026-12-08 13:18–13:46 PST): no conflict
+
+- `7f5b38f` "Ingest: hide the tracker tabs and Ingest button on the Ingest pages"
+  doesn't touch the ingest tracker. Studio's "Ingest" pages (`/titles-tracker/ingest`,
+  added 12-04) are Javi's manual title-creation form (`TitleForm`, Wasabi file
+  check). The commit hides the Titles Tracker tabs on that form. It also adds
+  `connection()` to two VOD routes.
+  **Naming risk:** "Ingest" already means "create a title by hand" in Studio's UI and
+  routes. The tracker's UI in Studio needs a different name and route. The design
+  doesn't name one yet.
+- `12bb4ad` adds `title_platforms` (migration `20261208170000_title_platform_status`).
+  The design was written after it and already covers it (§0, §1 Q6). Checked against
+  the migration: `updated_source` is limited to `app|api|vod|import`, and a `frequency`
+  platform is seeded with `not_in_frequency`/`in_frequency`. Both match the design and
+  the comment in proposed `…100100_frequency_videos.sql`. The proposed migrations'
+  timestamps (20261209…) sort after it.
+- `dde7cbb` "Schedule: Recent episodes" reads Studio `titles` by series and by the
+  channel's `primaryLicensor` name. It's a consumer of the data the merge fixes, not a
+  competitor. For Meidas it matches no licensor ("Meidas Touch Network" isn't in
+  Studio, design §4), and the pipeline's SST/MTN episodes are the rows Studio rejects for
+  Type. Steps 2 and 3 make his new feature work for those channels.
+- `444408c`, `f1eb1bf`, `75e39f6`: VOD and Schedule UI only, no schema.
+- PR #2 against new `origin/main`: MERGEABLE; state UNSTABLE (Vercel deploy not authorized).
+
+### Records corrected
+
+- swerve-home `wiki/services.md` (`6882836`, pushed): `local.ingest-tracker` runs from
+  `~/services/swerve-ingest-platform`. The other two legacy jobs run from the production
+  checkout. Read from the live plists.
+- Stale in the design README, not yet edited: §0 says PR #14 is "open, not deployed"
+  and the tracker is at `689306a`. It is deployed at `e5f13c8`.
+
 ## 2026-12-08
 
 ### Step 1: PR tconnet/swerve-ingest-platform#14 (tracker single-writer lock): DONE, verified
@@ -29,17 +131,13 @@ Each entry says what was run and what it returned. "Unverified" means not checke
 Code confirmed: on the mini, `tracker_titles.py:207` in `build_title_values` reads
 `"C": _text(episode.get("category"))`.
 
-Blockers:
+Blockers (both resolved 2026-12-09, see above):
 
 1. **The code isn't on GitHub.** `tracker_titles.py` exists only on the mini's
-   production branch `codex/production-ingest-integration`. That branch is
-   **166 commits ahead** of `origin/codex/production-ingest-integration`, which was
-   last pushed 2026-12-02 (`40c9e6b`). Commit `07f9c73`, cited in the issue, is not on
-   GitHub. A fix can't be developed without creating a worktree inside that
-   production checkout, and the global rules forbid that.
-   Separately, that's 166 commits with a single copy on one disk.
-   **Decision needed:** may the branch be pushed to GitHub, for example as
-   `backup/2026-12-08-production-07f9c73`, so the fix can branch from it on the MacBook?
+   production branch `codex/production-ingest-integration`. At 16:29 PST that branch
+   was **171 commits ahead** of `origin/codex/production-ingest-integration` (`40c9e6b`,
+   pushed 2026-12-02). An earlier count of 166 was taken at 15:3x and the branch has
+   kept moving. The owner chose to build the fix from an SSH clone, without pushing.
 2. **Which Type to write.** Nothing in the production code writes `Series`, `Event`,
    `Live Event` or `Movie` (`git grep` over non-test `*.py`). The 1,032 pipeline rows
    that the issue reports as correct therefore came from some other writer or were set
