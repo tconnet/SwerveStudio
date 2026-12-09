@@ -32,3 +32,23 @@ score at the last kept commit.
 | 3 | Idempotency via `upsert(rows, { onConflict: "title_id" })` | 0/7 | rolled back | Postgres: "there is no unique or exclusion constraint matching the ON CONFLICT specification", so every sync failed. **First schema limit hit:** an idempotent upsert needs a unique key on `title_id`, which the one-table rule forbids. Not added |
 | 4 | Idempotency without a key: delete the batch's `title_id`s, then insert | 5/7 | **kept** (best 4→5) | S2, S6 no loop mode. Known weakness the eval doesn't catch: delete+insert is two requests, not one transaction, so a reader can briefly see a title missing, and two concurrent syncs could still duplicate |
 | 5 | Loop mode: one pass every 2 s; a failed pass is logged and retried; SIGTERM stops it. The ledger is opened read-only and closed before any network call | 7/7 | **kept** (best 5→7) | none |
+
+## Result
+
+- **7/7** at `e6303ec`. A repeat run of the same commit also scored 7/7, with no `PROTO-` rows left
+  behind either time.
+- Loop stopped at 7/7: 5 iterations, 4 kept, 1 rolled back.
+- `eval.test.mjs` has exactly one commit, the freeze (`fbd323f`). Its blob hash (`698d25da`) was
+  checked before every run.
+- Manual check outside the eval: a sync loop pointed at `127.0.0.1:9` logged
+  `fetch failed`, retried every pass for 5 s, stayed up, and exited 0 on SIGTERM.
+- Route, page and `prototype.mjs` pass `tsc` (no errors in these files) and `eslint`.
+
+## What the eval doesn't prove
+
+- The HTML page at `/pipeline-prototype` was type-checked, not rendered: the eval reads the JSON route.
+- Delete-then-insert leaves a window where a reader sees a title missing, and two concurrent syncs
+  could duplicate rows. The eval runs one sync at a time and can't see either.
+- Every pass rewrites every title, which is O(ledger) per pass. Fine for fixtures, not for 1,500
+  live items every 2 s.
+- A slow, black-holed Studio host wasn't tested, only a refused port.
