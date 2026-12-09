@@ -100,12 +100,26 @@ async function main(argv) {
     console.error("usage: prototype.mjs sync --ledger <path> [--once]");
     return 2;
   }
-  if (!rest.includes("--once")) {
-    console.error("sync: loop mode not implemented");
-    return 1;
+  if (rest.includes("--once")) {
+    const n = await syncPass(ledger);
+    console.log(`sync: ${n} rows`);
+    return 0;
   }
-  const n = await syncPass(ledger);
-  console.log(`sync: ${n} rows`);
+  // Loop: a failed pass (Studio down, network out) is logged and retried next interval. The ledger
+  // is opened read-only and closed before any network call, so ingest never waits on Studio.
+  let stopping = false;
+  process.once("SIGTERM", () => { stopping = true; });
+  process.once("SIGINT", () => { stopping = true; });
+  while (!stopping) {
+    const started = Date.now();
+    try {
+      const n = await syncPass(ledger);
+      console.log(`sync: ${n} rows in ${Date.now() - started} ms`);
+    } catch (e) {
+      console.error(`sync pass failed (will retry): ${e.message}`);
+    }
+    for (let waited = 0; waited < 2000 && !stopping; waited += 100) await new Promise((r) => setTimeout(r, 100));
+  }
   return 0;
 }
 
