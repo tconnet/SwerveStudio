@@ -1,9 +1,14 @@
-// FROZEN EVAL for the ingest-tracker <-> Swerve Studio pipeline prototype.
-// Written once, committed with the baseline, never edited afterwards. If a scenario looks wrong,
-// stop the loop and report it; changing this file invalidates every score in program-log.md.
+// FROZEN EVAL (second freeze) for the ingest-tracker <-> Swerve Studio pipeline prototype.
+// Re-written once on 2026-12-09 when the spec changed (S8-S10 added; S1-S7 carried over verbatim),
+// committed once, never edited afterwards. It supersedes the first freeze (fbd323f, 7 scenarios).
+// If a scenario looks wrong, stop the loop and report it; changing this file invalidates every
+// score in program-log.md.
 //
 // Run from the repo root:   node docs/ingest-tracker-merge/prototype/eval.test.mjs
-// Output ends with one line: SCORE: <passed>/7
+// Output ends with one line: SCORE: <passed>/10   (/9 if no headless browser is found: S10 is then
+// left out of the score, not stubbed)
+// Optional, outside the score: PROTOTYPE_SCREENSHOT=<file.png> saves a screenshot of the rendered page
+// while the fixtures are loaded (S10).
 //
 // ── Contract the implementation must meet ──────────────────────────────────────────────────────
 // 1. CLI (the mini side; reads the ledger, writes Studio):
@@ -30,13 +35,14 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { createServerClient } from "@supabase/ssr";
 import { createClient } from "@supabase/supabase-js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -46,7 +52,7 @@ const OWNER_REF = "inltgbnnccsinqvyygnr";
 const JAVI_REF = "hofkamcnscdlbboayusm";
 
 if (existsSync(join(ROOT, ".env"))) process.loadEnvFile(join(ROOT, ".env"));
-const { SUPABASE_URL, SUPABASE_SECRET_KEY, STUDIO_API_KEY } = process.env;
+const { SUPABASE_URL, SUPABASE_SECRET_KEY, STUDIO_API_KEY, SUPABASE_PUBLISHABLE_KEY } = process.env;
 if (!SUPABASE_URL?.includes(`${OWNER_REF}.supabase.co`) || SUPABASE_URL.includes(JAVI_REF)) {
   console.error(`Refusing to run: SUPABASE_URL must be the owner's dev project ${OWNER_REF}.`);
   process.exit(2);
@@ -76,6 +82,7 @@ const now = () => new Date().toISOString();
 const state = {
   tmp: null, ledgerPath: null, ledger: null, next: null, base: null, children: new Set(),
   licensor: null, title: null, firstSync: null, ids: {}, cleanupIds: new Set(),
+  userId: null, browser: null, servers: new Set(),
 };
 const results = {};
 
@@ -199,6 +206,58 @@ function oneRow(data, id) {
   return rows[0];
 }
 
+// ── Headless browser (S10): any Chromium binary on this machine, driven over the DevTools protocol ──
+// No library: the project has no browser dependency, so this talks CDP directly over a WebSocket.
+function findBrowser() {
+  const found = [process.env.PROTOTYPE_BROWSER];
+  const pw = join(homedir(), "Library/Caches/ms-playwright");
+  if (existsSync(pw)) {
+    for (const d of readdirSync(pw).filter((n) => n.startsWith("chromium_headless_shell-")).sort().reverse()) {
+      for (const arch of ["chrome-headless-shell-mac-arm64", "chrome-headless-shell-mac-x64"]) found.push(join(pw, d, arch, "chrome-headless-shell"));
+    }
+  }
+  found.push("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
+  return found.find((p) => p && existsSync(p)) ?? null;
+}
+const BROWSER = findBrowser();
+
+async function launchBrowser() {
+  const args = ["--remote-debugging-port=0", `--user-data-dir=${mkdtempSync(join(state.tmp, "browser-"))}`, "--no-first-run",
+    "--no-default-browser-check", "--disable-gpu", "about:blank"];
+  if (/Google Chrome$/.test(BROWSER)) args.unshift("--headless=new");
+  const proc = spawn(BROWSER, args, { stdio: ["ignore", "ignore", "pipe"] });
+  state.browser = proc;
+  let err = "";
+  const wsUrl = await new Promise((res, rej) => {
+    const timer = setTimeout(() => rej(new Error(`browser did not start: ${err.slice(-300)}`)), 20_000);
+    proc.stderr.on("data", (b) => {
+      err += b;
+      const m = err.match(/DevTools listening on (ws:\/\/\S+)/);
+      if (m) { clearTimeout(timer); res(m[1]); }
+    });
+    proc.once("exit", () => rej(new Error(`browser exited: ${err.slice(-300)}`)));
+  });
+  const targets = await (await fetch(`http://127.0.0.1:${new URL(wsUrl).port}/json/list`)).json();
+  const target = targets.find((t) => t.type === "page");
+  if (!target) throw new Error("browser has no page target");
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  const pending = new Map();
+  let nextId = 0;
+  ws.onmessage = (ev) => {
+    const m = JSON.parse(ev.data);
+    const p = m.id && pending.get(m.id);
+    if (p) { pending.delete(m.id); m.error ? p.rej(new Error(`${m.error.message}`)) : p.res(m.result); }
+  };
+  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error("DevTools connection failed")); });
+  const send = (method, params = {}) => new Promise((res, rej) => {
+    const id = ++nextId;
+    pending.set(id, { res, rej });
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+  const evaluate = async (expression) => (await send("Runtime.evaluate", { expression, returnByValue: true })).result.value;
+  return { send, evaluate, close: () => ws.close() };
+}
+
 // Each scenario is pass/fail; a thrown error or failed assertion is a fail.
 function scenario(name, fn) {
   test(name, async () => {
@@ -259,9 +318,15 @@ describe("pipeline prototype", { concurrency: false }, () => {
   after(async () => {
     for (const child of [...state.children]) await stopChild(child);
     const ids = [...state.cleanupIds];
-    if (ids.length) {
-      const del = await admin.from("prototype_pipeline_state").delete().in("title_id", ids);
+    for (let i = 0; i < ids.length; i += 40) {
+      const del = await admin.from("prototype_pipeline_state").delete().in("title_id", ids.slice(i, i + 40));
       if (del.error && !/does not exist|schema cache/i.test(del.error.message)) console.error(`cleanup prototype_pipeline_state: ${del.error.message}`);
+    }
+    if (state.browser?.exitCode === null) state.browser.kill("SIGKILL");
+    for (const srv of state.servers) srv.close();
+    if (state.userId) {
+      const del = await admin.auth.admin.deleteUser(state.userId);
+      if (del.error) console.error(`cleanup fixture user ${state.userId}: ${del.error.message}`);
     }
     if (state.title?.title?.startsWith("PROTO-")) {
       const del = await admin.from("titles").delete().eq("id", state.title.id);
@@ -278,7 +343,8 @@ describe("pipeline prototype", { concurrency: false }, () => {
     const names = Object.keys(results).sort();
     const passed = names.filter((n) => results[n]).length;
     for (const n of names) console.log(`${results[n] ? "PASS" : "FAIL"}  ${n}`);
-    console.log(`SCORE: ${passed}/7`);
+    if (!BROWSER) console.log("S10 left out of the score: no headless browser found on this machine");
+    console.log(`SCORE: ${passed}/${BROWSER ? 10 : 9}`);
   });
 
   scenario("S1 Studio title with pipeline activity shows Studio metadata and current stage", async () => {
@@ -361,5 +427,165 @@ describe("pipeline prototype", { concurrency: false }, () => {
     assert.equal(count, 20, "all 20 ledger writes must be present");
     assert.equal(loop.exitCode, null, `sync must still be running after the writes: ${loop.output()}`);
     await stopChild(loop);
+  });
+
+  // S8: two sync processes started together against the same, fresh ledger batch, so their passes
+  // overlap (both see all 40 titles as new at once). The table is sampled every 100 ms while they run,
+  // because a duplicate can heal on a later pass; it is checked again after both have stopped.
+  scenario("S8 two syncs running concurrently produce no duplicate rows", async () => {
+    const ids = [];
+    for (let i = 0; i < 40; i++) {
+      const guid = randomUUID();
+      ids.push(guid);
+      ingestItem({ titleGuid: guid, title: `${RUN}-S8 concurrent ${i}`, licensor: state.licensor.name, contentType: "Series", stages: ["download", "caption"] });
+    }
+    const a = spawnSync([]);
+    const b = spawnSync([]);
+    const duplicated = new Map();
+    try {
+      const t0 = Date.now();
+      while (Date.now() - t0 < 10_000) {
+        const sample = await admin.from("prototype_pipeline_state").select("title_id").in("title_id", ids);
+        if (sample.error) throw new Error(`sample: ${sample.error.message}`);
+        const seen = new Map();
+        for (const r of sample.data) seen.set(r.title_id, (seen.get(r.title_id) ?? 0) + 1);
+        for (const [id, n] of seen) if (n > 1) duplicated.set(id, Math.max(n, duplicated.get(id) ?? 0));
+        await sleep(100);
+      }
+      assert.equal(a.exitCode, null, `sync A must still be running: ${a.output()}`);
+      assert.equal(b.exitCode, null, `sync B must still be running: ${b.output()}`);
+    } finally {
+      await Promise.all([stopChild(a), stopChild(b)]);
+    }
+    assert.equal(duplicated.size, 0, `${duplicated.size} of ${ids.length} title GUIDs had more than one row at some point while both syncs ran`);
+    const stored = await admin.from("prototype_pipeline_state").select("title_id").in("title_id", ids);
+    assert.ifError(stored.error);
+    for (const id of ids) assert.equal(stored.data.filter((r) => r.title_id === id).length, 1, `prototype_pipeline_state rows for ${id} afterward`);
+    const data = await view();
+    for (const id of ids) assert.equal(rowsFor(data, id).length, 1, `view rows for ${id}`);
+  });
+
+  // S9: Studio is reachable but silent: the TCP connection is accepted and nothing is ever written back.
+  // Bounds: the sync gives up on a request within 8 s, retries on its next pass within 6 s of giving up,
+  // is still running, and exits 0 within 4 s of SIGTERM while a retry is in flight.
+  scenario("S9 Studio accepts the connection and never answers: bounded timeout, retry, stays up, clean SIGTERM", async () => {
+    const GIVE_UP_MS = 8000, RETRY_MS = 6000, SIGTERM_EXIT_MS = 4000;
+    const conns = [];
+    const sockets = new Set();
+    const srv = net.createServer((sock) => {
+      const c = { at: Date.now(), closedAt: null };
+      conns.push(c);
+      sockets.add(sock);
+      sock.on("error", () => {});
+      sock.on("close", () => { c.closedAt ??= Date.now(); sockets.delete(sock); });
+      sock.resume(); // read and discard the request; never write a byte back
+    });
+    await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+    state.servers.add(srv);
+    const loop = spawnSync([], { SUPABASE_URL: `http://127.0.0.1:${srv.address().port}` });
+    try {
+      for (let t = Date.now(); !conns.length && Date.now() - t < 10_000;) await sleep(50);
+      assert.ok(conns.length >= 1, `the sync never connected to the silent host: ${loop.output()}`);
+      const first = conns[0];
+
+      for (let i = 0; i < 20; i++) {
+        const t = performance.now();
+        ingestItem({ titleGuid: randomUUID(), title: `${RUN}-S9 silent ${i}`, licensor: state.licensor.name, contentType: "Series", stages: ["download"] });
+        const ms = performance.now() - t;
+        assert.ok(ms < 500, `ledger write ${i} took ${ms.toFixed(0)} ms while Studio was silent`);
+        await sleep(100);
+      }
+
+      for (let t = Date.now(); first.closedAt === null && Date.now() - first.at < GIVE_UP_MS + 500;) await sleep(50);
+      assert.ok(first.closedAt !== null && first.closedAt - first.at <= GIVE_UP_MS,
+        `the sync did not give up on a silent host within ${GIVE_UP_MS} ms: ${loop.output()}`);
+
+      const retried = () => conns.some((c) => c !== first && c.at >= first.closedAt);
+      for (let t = Date.now(); !retried() && Date.now() - t < RETRY_MS;) await sleep(50);
+      assert.ok(retried(), `the sync did not retry within ${RETRY_MS} ms of giving up: ${loop.output()}`);
+      assert.equal(loop.exitCode, null, `sync must stay up while Studio is silent: ${loop.output()}`);
+
+      // SIGTERM while that retry is in flight (its connection is open and unanswered right now).
+      loop.kill("SIGTERM");
+      const exited = loop.exitCode !== null || loop.signalCode !== null ? "already"
+        : await Promise.race([new Promise((r) => loop.once("exit", r)), sleep(SIGTERM_EXIT_MS).then(() => null)]);
+      assert.notEqual(exited, null, `the sync did not exit within ${SIGTERM_EXIT_MS} ms of SIGTERM: ${loop.output()}`);
+      assert.equal(loop.signalCode, null, "the sync must exit by itself, not be killed by a signal");
+      assert.equal(loop.exitCode, 0, `the sync must exit 0 on SIGTERM: ${loop.output()}`);
+    } finally {
+      await stopChild(loop);
+      for (const sock of sockets) sock.destroy();
+      srv.close();
+    }
+  });
+
+  // S10: the HTML page, in a real (headless) browser with a signed-in fixture user. Not the JSON route.
+  // Left out entirely (not stubbed) when no headless browser is found.
+  if (BROWSER) scenario("S10 the page renders a PROTO- title with its pipeline stage and licensor resolution state", async () => {
+    // Make sure Studio holds the ledger's newest state, then work out what the page must show.
+    const synced = await syncOnce();
+    assert.equal(synced.code, 0, `sync --once failed: ${synced.output}`);
+    const ledgerStage = (videoId) => state.ledger.prepare("SELECT stage FROM stage_events WHERE video_id = ? ORDER BY event_id DESC LIMIT 1").get(videoId).stage;
+    const s1Stage = ledgerStage(state.ids.s1Video);
+    assert.ok(s1Stage, "fixture invariant: S1 has a stage");
+
+    // A signed-in fixture user (PROTO-, @swerve.tv as Studio requires), deleted at teardown.
+    const email = `${RUN.toLowerCase()}@swerve.tv`;
+    const password = `${randomUUID()}Aa1!`;
+    const made = await admin.auth.admin.createUser({ email, password, email_confirm: true });
+    assert.ifError(made.error);
+    state.userId = made.data.user.id;
+    const jar = new Map();
+    const ssr = createServerClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
+      cookies: { getAll: () => [...jar].map(([name, value]) => ({ name, value })), setAll: (list) => { for (const { name, value } of list) jar.set(name, value); } },
+    });
+    const signedIn = await ssr.auth.signInWithPassword({ email, password });
+    assert.ifError(signedIn.error);
+    await sleep(300);
+    assert.ok(jar.size > 0, "sign-in produced no session cookies");
+
+    const cdp = await launchBrowser();
+    try {
+      await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+      await cdp.send("Network.enable");
+      for (const [name, value] of jar) await cdp.send("Network.setCookie", { name, value, url: state.base });
+      await cdp.send("Page.navigate", { url: `${state.base}/pipeline-prototype` });
+      const rowText = (needle) => cdp.evaluate(`(() => {
+        const el = [...document.querySelectorAll("tr, li, [role=row]")].find((e) => e.innerText.includes(${JSON.stringify(needle)}));
+        return el ? el.innerText : null;
+      })()`);
+      let s1Row = null;
+      for (const deadline = Date.now() + 150_000; Date.now() < deadline && !s1Row;) {
+        await sleep(500);
+        try { s1Row = await rowText(state.ids.s1); } catch {}
+      }
+      const path = await cdp.evaluate("location.pathname");
+      assert.equal(path, "/pipeline-prototype", `the browser ended up at ${path}, not on the page`);
+      assert.ok(s1Row, `the page never showed the fixture title GUID. Page text: ${String(await cdp.evaluate("document.body.innerText")).slice(0, 500)}`);
+
+      assert.ok(s1Row.includes(state.title.title), `row lacks the Studio title: ${s1Row}`);
+      assert.ok(s1Row.includes(s1Stage), `row lacks the pipeline stage "${s1Stage}": ${s1Row}`);
+      assert.ok(s1Row.includes(state.licensor.name), `row lacks the licensor name: ${s1Row}`);
+      assert.ok(!/unresolved/i.test(s1Row), `a licensor that exists in Studio must not be shown as unresolved: ${s1Row}`);
+
+      const s5Row = await rowText(state.ids.s5);
+      assert.ok(s5Row, "the page did not show the unknown-licensor fixture");
+      assert.ok(s5Row.includes(state.ids.s5Licensor), `row lacks the licensor name: ${s5Row}`);
+      assert.ok(/unresolved/i.test(s5Row), `an unknown licensor must be shown as unresolved: ${s5Row}`);
+      const s5Video = state.ledger.prepare("SELECT video_id FROM episode_identity_reservations WHERE title_guid = ?").get(state.ids.s5).video_id;
+      assert.ok(s5Row.includes(ledgerStage(s5Video)), `row lacks the pipeline stage: ${s5Row}`);
+
+      if (process.env.PROTOTYPE_SCREENSHOT) { // outside the score
+        await sleep(500);
+        const m = await cdp.send("Page.getLayoutMetrics");
+        const shot = await cdp.send("Page.captureScreenshot", {
+          format: "png", captureBeyondViewport: true,
+          clip: { x: 0, y: 0, width: 1280, height: Math.min(900, Math.ceil(m.cssContentSize.height)), scale: 1 },
+        });
+        writeFileSync(process.env.PROTOTYPE_SCREENSHOT, Buffer.from(shot.data, "base64"));
+      }
+    } finally {
+      cdp.close();
+    }
   });
 });
