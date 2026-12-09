@@ -82,7 +82,12 @@ async function syncPass(ledgerPath) {
     },
   }));
   if (!rows.length) return 0;
-  const { error } = await studio().from(TABLE).insert(rows);
+  // No unique key on title_id (one disposable table, no constraints), so upsert is impossible.
+  // Replace instead: delete this batch's title_ids, then insert. Not atomic: a reader can see the gap.
+  const db = studio();
+  const del = await db.from(TABLE).delete().in("title_id", rows.map((r) => r.title_id));
+  if (del.error) throw new Error(`${TABLE} delete: ${del.error.message}`);
+  const { error } = await db.from(TABLE).insert(rows);
   if (error) throw new Error(`${TABLE} insert: ${error.message}`);
   return rows.length;
 }
