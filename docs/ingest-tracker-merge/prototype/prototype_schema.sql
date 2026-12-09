@@ -19,4 +19,8 @@ alter table public.prototype_pipeline_state enable row level security;
 -- 20261204174248_api_write_access. Run each statement separately: the CLI takes one per call.
 grant insert, update, delete on public.prototype_pipeline_state to service_role;
 
+-- Second-loop allowance (2026-12-09), the only schema addition: one unique key on title_id, which an
+-- idempotent upsert needs. Applied by hand to inltgbnnccsinqvyygnr, one statement per call.
+create unique index prototype_pipeline_state_title_id_key on public.prototype_pipeline_state (title_id);
+
 -- Teardown: drop table if exists public.prototype_pipeline_state;

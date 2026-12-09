@@ -77,3 +77,10 @@ below are out of 10 and are not comparable with the 7/7 above.
   (S10 rendered the real page, S8 saw duplicates on 40/40 titles, S9 failed on no give-up). That run
   is not the baseline.
 - The eval's hash is verified before every run. After this commit the file is not edited.
+
+## Iterations (second loop)
+
+| # | Change attempted | Score | Kept? | Failing, and why |
+|---|---|---|---|---|
+| 0 | Baseline: the first loop's `prototype.mjs` (6ad15c4) against the new eval | 8/10 | baseline | S8 duplicates: 40/40 title GUIDs had two rows while two syncs overlapped (delete-then-insert race) · S9 the sync never gave up on a silent host (no request timeout) |
+| 1 | Create `prototype_pipeline_state_title_id_key` (unique, `title_id`) and switch delete-then-insert to `upsert(..., { onConflict: "title_id" })`, rows sorted by `title_id` so concurrent writers lock in the same order | 9/10 | **kept** (best 8→9) | S9 as before |
