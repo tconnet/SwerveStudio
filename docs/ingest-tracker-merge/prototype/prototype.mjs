@@ -5,12 +5,19 @@
 import { createClient } from "@supabase/supabase-js";
 
 const TABLE = "prototype_pipeline_state";
+const STUDIO_TIMEOUT_MS = 5000;
+// Aborted on SIGTERM/SIGINT so a request in flight to a silent host does not delay shutdown.
+const shutdown = new AbortController();
 
 function studio() {
   const url = process.env.SUPABASE_URL;
   const key = process.env.SUPABASE_SECRET_KEY;
   if (!url || !key) throw new Error("SUPABASE_URL and SUPABASE_SECRET_KEY are required");
-  return createClient(url, key, { auth: { persistSession: false } });
+  // Every Studio request is bounded: a host that accepts the connection and never answers must not
+  // hang a pass forever (undici's own default is 5 minutes), nor hold up a clean exit.
+  const bounded = (input, init) =>
+    fetch(input, { ...init, signal: AbortSignal.any([AbortSignal.timeout(STUDIO_TIMEOUT_MS), shutdown.signal]) });
+  return createClient(url, key, { auth: { persistSession: false }, global: { fetch: bounded } });
 }
 
 // Studio side: the combined view served at GET /api/pipeline-prototype and /pipeline-prototype.
@@ -106,8 +113,9 @@ async function main(argv) {
   // Loop: a failed pass (Studio down, network out) is logged and retried next interval. The ledger
   // is opened read-only and closed before any network call, so ingest never waits on Studio.
   let stopping = false;
-  process.once("SIGTERM", () => { stopping = true; });
-  process.once("SIGINT", () => { stopping = true; });
+  const stop = () => { stopping = true; shutdown.abort(); };
+  process.once("SIGTERM", stop);
+  process.once("SIGINT", stop);
   while (!stopping) {
     const started = Date.now();
     try {

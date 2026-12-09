@@ -84,3 +84,13 @@ below are out of 10 and are not comparable with the 7/7 above.
 |---|---|---|---|---|
 | 0 | Baseline: the first loop's `prototype.mjs` (6ad15c4) against the new eval | 8/10 | baseline | S8 duplicates: 40/40 title GUIDs had two rows while two syncs overlapped (delete-then-insert race) · S9 the sync never gave up on a silent host (no request timeout) |
 | 1 | Create `prototype_pipeline_state_title_id_key` (unique, `title_id`) and switch delete-then-insert to `upsert(..., { onConflict: "title_id" })`, rows sorted by `title_id` so concurrent writers lock in the same order | 9/10 | **kept** (best 8→9) | S9 as before |
+| 2 | Bound every Studio request with a 5 s `AbortSignal.timeout` | 9/10 | rolled back (tie) | S9 only on its last step: SIGTERM during an in-flight retry waited out the rest of the 5 s timeout, exit took >4 s. Give-up and retry already passed |
+| 3 | Same 5 s timeout, and abort the in-flight request on SIGTERM/SIGINT (`AbortSignal.any([timeout, shutdown])`) | 10/10 | **kept** (best 9→10) | none |
+
+## Result (second loop)
+
+- **10/10** at the iteration-3 commit, from a measured baseline of **8/10** (not 7). Iterations: 3, 2 kept, 1 rolled back.
+- The unique index plus upsert was sufficient for S8; nothing else was needed. The index and the upsert
+  were changed together, so the eval does not separate them (with only the index, a losing concurrent
+  insert would probably fail its pass and retry rather than duplicate; not tested).
+- S9: 5 s request timeout, aborted on shutdown.
