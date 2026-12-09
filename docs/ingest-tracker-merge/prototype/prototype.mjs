@@ -14,17 +14,44 @@ function studio() {
 }
 
 // Studio side: the combined view served at GET /api/pipeline-prototype and /pipeline-prototype.
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export async function readView() {
-  const { data, error } = await studio().from(TABLE).select("title_id, payload, updated_at");
+  const db = studio();
+  const { data, error } = await db.from(TABLE).select("title_id, payload, updated_at");
   if (error) throw new Error(`${TABLE}: ${error.message}`);
-  return data.map((r) => ({
-    title_id: r.title_id,
-    stage: r.payload?.stage ?? null,
-    studio: null,
-    licensor: { name: r.payload?.licensor ?? "", resolved: false },
-    pipeline: r.payload,
-    updated_at: r.updated_at,
-  }));
+
+  // Studio titles, only for GUIDs Studio can hold (a suffixed forced-ingest GUID is not a uuid).
+  const ids = [...new Set(data.map((r) => r.title_id).filter((id) => UUID.test(id ?? "")))];
+  const titles = new Map();
+  if (ids.length) {
+    const t = await db.from("titles").select("id, title, type, season_number, episode_number, series_id, licensor_id")
+      .in("id", ids).is("deleted_at", null);
+    if (t.error) throw new Error(`titles: ${t.error.message}`);
+    for (const row of t.data) titles.set(row.id.toLowerCase(), row);
+  }
+
+  // Licensors by exact name; anything not found stays visible, marked unresolved.
+  const names = [...new Set(data.map((r) => r.payload?.licensor).filter(Boolean))];
+  const licensors = new Map();
+  if (names.length) {
+    const l = await db.from("licensors").select("id, name").in("name", names).is("deleted_at", null);
+    if (l.error) throw new Error(`licensors: ${l.error.message}`);
+    for (const row of l.data) licensors.set(row.name, row);
+  }
+
+  return data.map((r) => {
+    const name = r.payload?.licensor ?? "";
+    const lic = licensors.get(name);
+    return {
+      title_id: r.title_id,
+      stage: r.payload?.stage ?? null,
+      studio: titles.get(String(r.title_id).toLowerCase()) ?? null,
+      licensor: { name, resolved: !!lic, id: lic?.id ?? null },
+      pipeline: r.payload,
+      updated_at: r.updated_at,
+    };
+  });
 }
 
 // Mini side: read the ledger (read-only) into one snapshot per title GUID.

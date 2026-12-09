@@ -28,3 +28,4 @@ score at the last kept commit.
 |---|---|---|---|---|
 | 0 | Baseline: stub `prototype.mjs` (`readView()` returns `[]`, `sync` exits 1) | 0/7 | baseline | All: sync not implemented. The view route answers 200 with no rows |
 | 1 | Naive end-to-end: `sync --once` reads the ledger read-only (newest `stage_events` row per item) and inserts one row per title GUID. `readView()` returns stored rows, no Studio join, every licensor unresolved | 2/7 | **kept** (best 0→2) | S1 no Studio metadata · S5 positive control fails (nothing resolves) · S7 second run inserts duplicates · S2, S6 no loop mode |
+| 2 | `readView()` joins Studio: `titles` by id for UUID-shaped GUIDs only, licensors by exact name (non-deleted), with unknown names kept and marked `resolved: false` | 4/7 | **kept** (best 2→4) | S7 duplicates on the second run · S2, S6 no loop mode |
