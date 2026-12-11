@@ -26,7 +26,27 @@ This entry supersedes the 2026-12-09 entries below wherever they disagree.
   `~/Dev/swerve-ingest-platform/.git`. The object for the production tip `009f1b3` was uploaded at
   `20261210003945` (`bz_done_20261209_0.dat`). There are 151 production commits and 164 across all
   branches on no GitHub ref.
-- Owner decided to keep it off GitHub for now. The secret scan and GitHub publication are on hold.
+- Owner decided to keep it off GitHub for now. GitHub publication is on hold.
+- **Secret scan, run 2026-12-10 (owner-approved): no credentials found.** gitleaks v8.18.4, built with
+  `go install` into `~/.local/gitleaks-v8.18.4/bin`, because Homebrew on this Mac needs a sudo
+  chown. It ran with `--all --full-history`, redacted, over two clones:
+  - the MacBook clone of the mini, refreshed first: 151 branches, tip `853a1a1`, 630 commits;
+  - the GitHub clone: 31 branches, 526 commits, including the stash backup branch.
+
+  Both gave the same 10 findings, 42 with merge diffs (`-m`). Every one is one of two known
+  false positives, each checked by value without printing it:
+  1. `AKIA` + `ABCD…P` inside `test_tracker_failures.py::test_redaction`, a fake planted to test
+     the sanitizer;
+  2. the Master Tracker's spreadsheet ID in test files. It's an identifier, not a credential, and
+     is already hard-coded in `apps/ingest-tracker/server/config.js` on GitHub main.
+
+  Targeted history searches found no PEM private keys, service-account `private_key`, Supabase
+  `sb_secret_`/`service_role`, Slack, Anthropic or Google API keys, hard-coded passwords, or
+  credential-named files (`.env`, `*.pem`, `service.json`, …). Not covered: untracked files on
+  the mini (a push wouldn't include them) and credential formats no rule matches.
+- Related, not a git problem: the Master Tracker is shared "anyone with the link: reader"
+  (Drive permissions, 2026-12-10). Its ID is therefore a read link to the whole sheet, from any
+  source. Whether that's intended is the owner's call. Not changed.
 - Not verified: a restore from Backblaze has never been tested (it needs the owner's Backblaze
   login). Other branches' objects weren't checked one by one, and retention settings weren't read.
 
