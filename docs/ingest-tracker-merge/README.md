@@ -58,7 +58,7 @@ Migrating earlier would leave a third of the tracker's items with no title to jo
 | Studio migrations | `origin/main` (16 files, through `20261208170000_title_platform_status`) |
 | Tracker source | Mac mini `~/services/swerve-ingest-platform/apps/ingest-tracker`, the live service `local.ingest-tracker` at `689306a` |
 | Tracker data | live `~/ingest-tracker-data/data/db.json`, read-only, 2026-12-08 ~23:00Z (version 7095) |
-| Tracker PR #14 (watch + single-writer) | `tconnet/swerve-ingest-platform#14`, **open, not deployed** |
+| Tracker PR #14 (watch + single-writer) | `tconnet/swerve-ingest-platform#14`, open when this was written; merged and deployed 2026-12-08 as `e5f13c8` (see STATUS.md) |
 | Ledger schema, Titles writer, failure reporter, media retention | Mac mini `~/Dev/swerve-ingest-platform` at `07f9c73` (`mini_ingest_contract.py`, `tracker_titles.py`, `tracker_failures.py`, `media_retention.py`) |
 | Master Tracker | Titles, Series and Licensors tabs via the Sheets API, 2026-12-08 ~23:00Z |
 | Studio data | your Supabase project after today's import: 5,434 titles, 284 series, 109 licensors |

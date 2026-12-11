@@ -3,6 +3,52 @@
 Coordination notes for the work in [README.md](README.md). Newest first.
 Each entry says what was run and what it returned. "Unverified" means not checked.
 
+## 2026-12-10
+
+This entry supersedes the 2026-12-09 entries below wherever they disagree.
+
+### Step 2: issue #15: DONE, closed
+
+- The fix is live. The production branch carries it as `009f1b3` (same change as `8373ec7`), and
+  `ingest_service` restarted 2026-12-09 15:53 PST. From then until the correction, the bad-Type
+  count held at 505 and every new row was `Series`.
+- The 505 rows were corrected by another session (swerve-ops-records `c21e585`, 16:25 PST); the
+  owner had approved the correction. The backup with original values is
+  `reports/issue15-type-correction-backup-2026-12-10.csv` in swerve-ops-records: 505 rows, 249
+  `Sports`, 211 `News/Politics`, 39 `Politics`, 6 `Sports/Football`.
+- Verified 16:30 PST against the live Titles tab: 0 rows with a feed category in Type; `Series`
+  4,727. tconnet/swerve-ingest-platform#15 closed as completed, with that evidence.
+- Left over, not #15: 1 `Podcast` and 2 blank Type values. They're not pipeline-written, so they're the owner's call.
+
+### Production branch: leave it local (owner decision, 2026-12-10)
+
+- It is not on one disk only. Backblaze has 7,568 upload records under the mini's
+  `~/Dev/swerve-ingest-platform/.git`. The object for the production tip `009f1b3` was uploaded at
+  `20261210003945` (`bz_done_20261209_0.dat`). There are 151 production commits and 164 across all
+  branches on no GitHub ref.
+- Owner decided to keep it off GitHub for now. The secret scan and GitHub publication are on hold.
+- Not verified: a restore from Backblaze has never been tested (it needs the owner's Backblaze
+  login). Other branches' objects weren't checked one by one, and retention settings weren't read.
+
+### Step 3: the Master Tracker's Licensors tab: NOT STARTED (owner)
+
+Counted 2026-12-10 by exact name, from populated values: 32 distributors covering 2,657 titled
+rows are not in the Licensors tab (110 rows). The largest are Meidas Touch Network 1,151, Audacy
+445, Blue Wire 376, Jomboy Media 225, Huberman Lab 100, College Sports Co 80, Bleav 52 and Vox 50.
+The design's 28 / 2,047 used a different basis (Studio import) and is older.
+
+### Step 4: Q1–Q4 with Javi: NOT SENT, as far as can be seen
+
+No reply on javirep/SwerveStudio PR #2 or issues #1 and #3. No matching Slack or Gmail thread
+since 12-07 (keyword search only).
+
+### Prototype: superseded by a second loop, needs an owner decision
+
+Another session re-froze the eval at 10 scenarios (`180bd42`) and created a unique index
+`prototype_pipeline_state_title_id_key` on the dev table. The result is 10/10 with a real upsert
+(`5cd2670`, on fork). The owner's original rule was no constraints. The 7/7 result and the "upsert
+impossible" finding below describe the first loop only.
+
 ## 2026-12-09: pipeline prototype (autoresearch loop): 7/7
 
 - Branch `tconnet/pipeline-prototype` (worktree `../swervestudio-pipeline-prototype`), from
