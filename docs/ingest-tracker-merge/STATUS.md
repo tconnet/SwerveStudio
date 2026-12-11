@@ -26,7 +26,11 @@ This entry supersedes the 2026-12-09 entries below wherever they disagree.
   `~/Dev/swerve-ingest-platform/.git`. The object for the production tip `009f1b3` was uploaded at
   `20261210003945` (`bz_done_20261209_0.dat`). There are 151 production commits and 164 across all
   branches on no GitHub ref.
-- Owner decided to keep it off GitHub for now. GitHub publication is on hold.
+- Owner first decided to keep it local, then, after the clean scan below, approved the push. Pushed
+  2026-12-10 from the mini as the exact scanned commit (`853a1a1`). It was a fast-forward from
+  `40c9e6b` (180 commits), not forced, and the repo has no workflows or webhooks. The mini's checkout
+  was untouched (same branch and tip, clean). Production commits on no GitHub ref: 0. Nine commits
+  on side branches are still local only (not asked).
 - **Secret scan, run 2026-12-10 (owner-approved): no credentials found.** gitleaks v8.18.4, built with
   `go install` into `~/.local/gitleaks-v8.18.4/bin`, because Homebrew on this Mac needs a sudo
   chown. It ran with `--all --full-history`, redacted, over two clones:
