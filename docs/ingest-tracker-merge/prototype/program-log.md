@@ -94,3 +94,21 @@ below are out of 10 and are not comparable with the 7/7 above.
   were changed together, so the eval does not separate them (with only the index, a losing concurrent
   insert would probably fail its pass and retry rather than duplicate; not tested).
 - S9: 5 s request timeout, aborted on shutdown.
+
+## Real data (2026-12-14, owner "go"; outside the loop, eval used as a regression check)
+
+- New source: `sync --tracker <url>` reads the live Ingest Tracker's `/api/ingests` (read-only GET; run
+  here through an SSH tunnel to the mini's localhost port, so no token is handled). The ledger
+  source the eval tests is unchanged.
+- The dev project's titles were re-imported from the Master Tracker first (licensors, series, titles),
+  so the 505 Type-corrected rows are in Studio.
+- Result: 1,710 tracker items → 1,681 with a Studio title (98.3%), 1,710 in Frequency, and **7 with a
+  licensor resolved** (all combat). Reasons shown per row: 1,674 × licensor not in Studio (missing
+  from the Licensors tab), 29 × not in the Master Tracker yet, 1,254 × ad breaks in ms (Q3).
+- `readView()` now pages the table, batches title and licensor lookups, takes a tracker row's
+  licensor from Studio's own link, and returns `reasons`. The page shows totals, the reasons and a
+  row-level table. It takes about 4 s for 1,710 rows.
+- The frozen eval (`180bd42`) still scores **10/10** with the 1,710 real rows in the table, and its
+  teardown left exactly those 1,710 rows.
+- `screenshot-real-data-2026-12-14.png` was taken by the eval's S10 while its fixtures were
+  loaded, so it shows 1,794 rows: 1,710 real and 84 `PROTO-`.

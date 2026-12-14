@@ -23,38 +23,75 @@ function studio() {
 // Studio side: the combined view served at GET /api/pipeline-prototype and /pipeline-prototype.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+const CHUNK = 200; // PostgREST puts .in() lists in the URL; 1,700 ids in one request is too long.
+async function inChunks(values, fn) {
+  const out = [];
+  for (let k = 0; k < values.length; k += CHUNK) out.push(...(await fn(values.slice(k, k + CHUNK))));
+  return out;
+}
+
+// Why a row is not (fully) in Studio. Empty means Studio holds the title and its licensor.
+function reasonsFor(row, studioTitle, licensorResolved) {
+  const p = row.payload ?? {};
+  const out = [];
+  if (!studioTitle) {
+    if (!UUID.test(row.title_id ?? "")) out.push("GUID has a re-ingest suffix (Studio ids are UUIDs)");
+    else if (p.source === "tracker") out.push(p.updated_in_mt ? "in the Master Tracker, not imported into Studio" : "not in the Master Tracker yet");
+    else out.push("no Studio title");
+  } else if (!licensorResolved) {
+    out.push("licensor not in Studio (missing from the Licensors tab)");
+  }
+  if (p.cue_points_ms > 0) out.push(`${p.cue_points_ms} ad breaks in ms; Studio wants HH:MM:SS;FF (Q3)`);
+  return out;
+}
+
 export async function readView() {
   const db = studio();
-  const { data, error } = await db.from(TABLE).select("title_id, payload, updated_at");
-  if (error) throw new Error(`${TABLE}: ${error.message}`);
+  const data = [];
+  for (let from = 0; ; from += 1000) { // PostgREST returns at most 1,000 rows per request
+    const page = await db.from(TABLE).select("title_id, payload, updated_at").order("title_id").range(from, from + 999);
+    if (page.error) throw new Error(`${TABLE}: ${page.error.message}`);
+    data.push(...page.data);
+    if (page.data.length < 1000) break;
+  }
 
   // Studio titles, only for GUIDs Studio can hold (a suffixed forced-ingest GUID is not a uuid).
-  const ids = [...new Set(data.map((r) => r.title_id).filter((id) => UUID.test(id ?? "")))];
+  const ids = [...new Set(data.map((r) => String(r.title_id ?? "").toLowerCase()).filter((id) => UUID.test(id)))];
   const titles = new Map();
-  if (ids.length) {
+  for (const row of await inChunks(ids, async (chunk) => {
     const t = await db.from("titles").select("id, title, type, season_number, episode_number, series_id, licensor_id")
-      .in("id", ids).is("deleted_at", null);
+      .in("id", chunk).is("deleted_at", null);
     if (t.error) throw new Error(`titles: ${t.error.message}`);
-    for (const row of t.data) titles.set(row.id.toLowerCase(), row);
-  }
+    return t.data;
+  })) titles.set(row.id.toLowerCase(), row);
 
-  // Licensors by exact name; anything not found stays visible, marked unresolved.
+  // Licensors: by exact name when the source carries one (ledger rows), otherwise Studio's own link
+  // on the title (tracker items carry no licensor). Anything not found stays visible, unresolved.
   const names = [...new Set(data.map((r) => r.payload?.licensor).filter(Boolean))];
-  const licensors = new Map();
-  if (names.length) {
-    const l = await db.from("licensors").select("id, name").in("name", names).is("deleted_at", null);
+  const licIds = [...new Set([...titles.values()].map((t) => t.licensor_id).filter(Boolean))];
+  const byName = new Map(), byId = new Map();
+  for (const row of await inChunks(names, async (chunk) => {
+    const l = await db.from("licensors").select("id, name").in("name", chunk).is("deleted_at", null);
     if (l.error) throw new Error(`licensors: ${l.error.message}`);
-    for (const row of l.data) licensors.set(row.name, row);
-  }
+    return l.data;
+  })) byName.set(row.name, row);
+  for (const row of await inChunks(licIds, async (chunk) => {
+    const l = await db.from("licensors").select("id, name").in("id", chunk).is("deleted_at", null);
+    if (l.error) throw new Error(`licensors: ${l.error.message}`);
+    return l.data;
+  })) byId.set(row.id, row);
 
   return data.map((r) => {
-    const name = r.payload?.licensor ?? "";
-    const lic = licensors.get(name);
+    const studioTitle = titles.get(String(r.title_id).toLowerCase()) ?? null;
+    const sourceName = r.payload?.licensor ?? "";
+    const lic = sourceName ? byName.get(sourceName) : (studioTitle?.licensor_id ? byId.get(studioTitle.licensor_id) : undefined);
+    const licensor = { name: sourceName || lic?.name || "", resolved: !!lic, id: lic?.id ?? null };
     return {
       title_id: r.title_id,
       stage: r.payload?.stage ?? null,
-      studio: titles.get(String(r.title_id).toLowerCase()) ?? null,
-      licensor: { name, resolved: !!lic, id: lic?.id ?? null },
+      studio: studioTitle,
+      licensor,
+      reasons: reasonsFor(r, studioTitle, licensor.resolved),
       pipeline: r.payload,
       updated_at: r.updated_at,
     };
@@ -78,7 +115,43 @@ async function readLedger(path) {
   }
 }
 
-async function syncPass(ledgerPath) {
+// Mini side, live data: the Ingest Tracker's own API (read-only GET). On the mini this is localhost;
+// from elsewhere use an SSH tunnel to its localhost port, or set TRACKER_TOKEN for network access.
+async function readTracker(baseUrl) {
+  const headers = process.env.TRACKER_TOKEN ? { Authorization: `Bearer ${process.env.TRACKER_TOKEN}` } : {};
+  const res = await fetch(new URL("/api/ingests", baseUrl), { headers, signal: AbortSignal.any([AbortSignal.timeout(20_000), shutdown.signal]) });
+  if (!res.ok) throw new Error(`tracker /api/ingests: HTTP ${res.status}`);
+  const items = await res.json();
+  if (!Array.isArray(items)) throw new Error("tracker /api/ingests did not return a list");
+  return items.filter((i) => i && i.guid).map((i) => ({
+    title_id: String(i.guid).toLowerCase(),
+    payload: {
+      source: "tracker", ingest_id: i.id, channel: i.channelId ?? null, title: i.title ?? null, series: i.series ?? null,
+      season: i.season ?? null, episode: i.episode ?? null, stage: i.status ?? null, status: i.status ?? null,
+      assignee: i.assignee ?? null, priority: i.priority ?? null, program_created: !!i.programCreated,
+      frequency_video: !!i.frequencyVideoId, updated_in_mt: i.updatedInMT === true || i.updatedInMT === "Yes",
+      watch: i.ingestWatch?.state ?? "ok", rating: i.rating ?? null,
+      description_chars: String(i.description ?? "").length,
+      cue_points_ms: Array.isArray(i.cuepoints) ? i.cuepoints.length : 0,
+      pub_date: i.pubDate ?? null, first_seen_at: i.firstSeenAt ?? null,
+    },
+  }));
+}
+
+async function upsertRows(rows) {
+  // One upsert per chunk on the unique index prototype_pipeline_state_title_id_key. Rows are sorted so
+  // two writers lock rows in the same order and cannot deadlock.
+  rows.sort((a, b) => (a.title_id < b.title_id ? -1 : a.title_id > b.title_id ? 1 : 0));
+  for (let k = 0; k < rows.length; k += 500) {
+    const { error } = await studio().from(TABLE).upsert(rows.slice(k, k + 500), { onConflict: "title_id" });
+    if (error) throw new Error(`${TABLE} upsert: ${error.message}`);
+  }
+  return rows.length;
+}
+
+async function syncPass(source) {
+  if (source.tracker) return upsertRows(await readTracker(source.tracker));
+  const ledgerPath = source.ledger;
   const items = await readLedger(ledgerPath);
   const rows = items.map((i) => ({
     title_id: i.title_guid,
@@ -89,24 +162,20 @@ async function syncPass(ledgerPath) {
     },
   }));
   if (!rows.length) return 0;
-  // One atomic upsert on the unique index prototype_pipeline_state_title_id_key. Rows are sorted so two
-  // writers lock rows in the same order and cannot deadlock.
-  rows.sort((a, b) => (a.title_id < b.title_id ? -1 : a.title_id > b.title_id ? 1 : 0));
-  const { error } = await studio().from(TABLE).upsert(rows, { onConflict: "title_id" });
-  if (error) throw new Error(`${TABLE} upsert: ${error.message}`);
-  return rows.length;
+  return upsertRows(rows);
 }
 
 // Mini side: CLI entry point.
 async function main(argv) {
   const [command, ...rest] = argv;
-  const ledger = rest[rest.indexOf("--ledger") + 1];
-  if (command !== "sync" || !rest.includes("--ledger") || !ledger) {
-    console.error("usage: prototype.mjs sync --ledger <path> [--once]");
+  const arg = (flag) => (rest.includes(flag) ? rest[rest.indexOf(flag) + 1] : undefined);
+  const source = { ledger: arg("--ledger"), tracker: arg("--tracker") };
+  if (command !== "sync" || !!source.ledger === !!source.tracker) {
+    console.error("usage: prototype.mjs sync (--ledger <path> | --tracker <url>) [--once]");
     return 2;
   }
   if (rest.includes("--once")) {
-    const n = await syncPass(ledger);
+    const n = await syncPass(source);
     console.log(`sync: ${n} rows`);
     return 0;
   }
@@ -119,7 +188,7 @@ async function main(argv) {
   while (!stopping) {
     const started = Date.now();
     try {
-      const n = await syncPass(ledger);
+      const n = await syncPass(source);
       console.log(`sync: ${n} rows in ${Date.now() - started} ms`);
     } catch (e) {
       console.error(`sync pass failed (will retry): ${e.message}`);
