@@ -12,7 +12,7 @@ Decided, as far as the transcript shows:
   would check; otherwise shorten the long ones (Claude can draft shorter versions). *Clear.*
 - **Q1 rating:** no `R`, no `TV-MA`; the allowed list stays as it is. Trey will look at the 4
   TV-MA/R rows. `NR` was not added as far as I can read it ("the rating is the same"), which
-  leaves 1,034 NR rows needing a rating in the sheet. *Owner should confirm the NR reading.*
+  leaves 1,034 NR rows needing a rating in the sheet. **Owner confirmed 2026-12-14: no NR.**
 - **Q3 ad breaks:** store milliseconds plus the **source video's frame rate**, captured at ingest
   (yt-dlp has it); Studio's back end can also read frame rate and duration from the Wasabi file at
   ingest. QC people keep pasting Frequency's frames (29.97/30) and the front end converts to ms.
@@ -45,6 +45,17 @@ Direction change, from Javi:
 - Javi's scheduling tool (built in Claude: fixed blocks, flexible airings, shelf life, nightly check
   of the Frequency schedule) should eventually live in Studio.
 - Trey: the Ingest Tracker merge "in the next couple of days".
+
+### Design README §7 written: the Studio ingest API flow
+
+From Javi's `docs/API.md` and `lib/frequency-feeds.ts` (`f076df0`) and the mini at `853a1a1`.
+The shape: a `studio_submit` outbox stage replaces `mrss_publish` per channel, idempotent on the
+title GUID, never awaited by a pipeline stage. Key facts behind it: Javi's publisher writes feeds
+with a plain `PutObject` (one writer per feed file, so cutover is per channel); the API verifies
+files in Wasabi at the key the pipeline already uses; ad breaks need `ad_breaks_ms` +
+`source_frame_rate` on the API first (Q3), or the lossy round trip comes back. The trade-off is
+stated: for a Studio-run channel, feed publication depends on Studio being up. Five prerequisites
+for Javi are listed. Q1–Q3 and issue #3 moved to "Decided" in §6.
 
 ### Prototype: pipeline panel on the title page (`tconnet/pipeline-prototype`)
 

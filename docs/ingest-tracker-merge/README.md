@@ -51,6 +51,10 @@ Migrating earlier would leave a third of the tracker's items with no title to jo
 
 ---
 
+**Update 2026-12-14.** Javi's direction after the meeting: integrate **titles going forward**
+through Studio's ingest API, and defer the full Master Tracker import until the schema settles.
+That changes step 5 and the pipeline's last stages. See [§7](#7-titles-going-forward-the-studio-ingest-api-flow).
+
 ## 0. Sources, and corrections to the brief
 
 | Read | Version |
@@ -357,6 +361,16 @@ Muse uses (it needs a new home, R5).
 
 ### Decided
 
+- **Q1 Rating (2026-12-14, Javi and Trey):** the allowed list stays as it is. No `NR`, no `R`,
+  no `TV-MA`. The 1,034 `NR` rows and the 4 `TV-MA`/`R` rows need a rating in the sheet; `PG-13`
+  is normalised to `PG13` by the importer.
+- **Q2 Synopsis (2026-12-14):** a cap stays. 250 unless 500 is worth it: a 500 cap would clear 919
+  of the 1,442 over-length rows (63%); 523 would still be over. Shorten the rest in the sheet.
+- **Q3 Ad breaks (2026-12-14):** store milliseconds plus the **source video's frame rate**,
+  captured at ingest. QC keeps pasting Frequency's frames (29.97/30); the front end converts.
+- **Issue #3 (2026-12-14):** `titles.id` stays a canonical UUID; a suffixed re-ingest GUID lives in
+  a separate table or flag.
+
 - **Q10 Target project:** Javi's, after Q1–Q4 are settled. Studio already lives there, and one
   database is the point. Trey's project stays the development project.
 - **Q11 The 3,376 figure** was grid metadata, not populated rows (see §0). The tab has 110 rows.
@@ -388,3 +402,132 @@ Muse uses (it needs a new home, R5).
   applies.
 - **R8 The watch moves with the feed sync.** If the feed sync stays on the mini while the watch
   runs in the cloud, `first_seen_at` stops advancing during a mini outage. Run both in the cloud, or neither.
+
+## 7. Titles going forward: the Studio ingest API flow
+
+Written 2026-12-14 from the meeting, Javi's `docs/API.md` and `lib/frequency-feeds.ts` at
+`origin/main` `f076df0`, and the mini's pipeline at `853a1a1`. Nothing here is built yet.
+
+### What Javi has
+
+- **`POST /api/titles`** (Bearer `STUDIO_API_KEY`; one title, or a list of up to 50 with a
+  per-item status and HTTP 207 when some are refused). Fields match the Master Tracker columns.
+  `id` is an optional Title GUID; `synopsis` ≤ 250, `short_synopsis` ≤ 110; `rating` from the
+  allowed list; `ad_break_frames` as `HH:MM:SS;FF`; `duration_minutes` read from the MP4 header in
+  Wasabi when missing; `asset_filename` and `file_path` generated with the Master Tracker formulas
+  when missing; `sling_id` generated when missing.
+- **Files are checked in Wasabi before anything is saved.** Video, captions and thumbnail must end
+  up at `<file_path><asset_filename>.mp4/.srt/.jpg`; found elsewhere in the licensor's folder they
+  are moved there. Any file missing → **400** naming each, nothing saved. The same key convention the
+  pipeline already uploads to (wiki `ingest`, "Archive keys").
+- **`send_to_frequency: true`** adds the title to its licensor's primary channel feed
+  (`licensors.primary_channel_id` → `channels`), sets the title's Frequency status to "In MRSS
+  feed", and republishes that feed. Refused when the licensor has no primary channel or the
+  channel's feed isn't run by Studio (`channels.feed_enabled`). `POST /api/titles/:id/frequency`
+  re-sends an existing title; the docs say it "just republishes", so it is safe to repeat.
+- **One feed per channel**, `channels.feed_file`, in the same S3 prefix as the mini's feeds. Today
+  only `don-lemon-channel.xml` is Studio-run. `meidastouch-network.xml` and `swerve-sports-talk.xml`
+  are registered with `feed_enabled = false` ("still written by Trey's job"). Feeds carry 7-day
+  signed Wasabi links, so a Vercel cron republishes them daily. The feed's `<guid>` is the title id.
+- **The write is a plain `PutObject`.** No ETag, no read-back. The mini's publisher does a
+  conditional put with read-back verification and receipts. These cannot share a file.
+
+### What changes in the pipeline, and what doesn't
+
+| Stage (today) | For a Studio-run channel |
+|---|---|
+| `download` … `package` | unchanged, local |
+| `upload` (Wasabi assets) | unchanged, and it must land files at the key Studio expects, so Studio verifies in place and never moves a video |
+| `mrss_publish` (mini writes the channel feed, conditional put, read-back, receipts) | **replaced by `studio_submit`** (below). Studio writes the feed |
+| `frequency_ingest` (observe that Frequency has the item) | unchanged: still observed, by the tracker's Frequency sync |
+| `tracker_sync` (Master Tracker Titles outbox) | **kept for now.** Javi still has the Master Tracker written for his titles too. It goes when the sheet stops being operational, a separate decision |
+| MRSS title/description corrections (`production_publisher.py`) | become `PATCH /api/titles/:id` plus a re-send. Not in the first cut |
+
+The ledger stays local and authoritative. `studio_submit` is an outbox stage, the same shape as
+the Titles outbox (`tracker_titles_worker.py`): an entry file per title under the runtime root,
+atomic JSON, a writer lock, bounded exponential retry (60 s × 2ⁿ, capped at 1 h, 12 attempts, then
+terminal). Enqueueing is a local write inside the `upload` success path. The HTTP call happens only
+in the outbox worker, so **no pipeline stage ever awaits Studio.** Each attempt writes a
+`stage_events` row (`running` → `succeeded` / `failed`); the terminal failure goes through the
+existing failure report to the tracker, so an operator sees it.
+
+### The call
+
+One title per request, so each receipt is clean. `id` is the ledger's title GUID
+(`episode_identity_reservations.title_guid`), which makes the call idempotent:
+
+| Studio answers | Outbox does |
+|---|---|
+| 201 | `succeeded`; store the response as a receipt (`published_receipts`, kind `studio_submission`) |
+| 409 "already exists (same id)" | a retry after a lost response: treat as created, then `POST /api/titles/:id/frequency` if `send_to_frequency` was wanted, because we can't know whether the first call sent it |
+| 400 with missing files | `failed`, terminal, with the file list; the upload didn't land where Studio looks |
+| 400 validation (synopsis > 250, rating not allowed, type, …) | `failed`, terminal. These are the Q1–Q3 rules now settled; the fix is in the profile or the metadata stage, not a retry |
+| 5xx, timeout, connection refused | `pending`, retry with backoff. Request timeout 20 s, like the prototype |
+
+Payload, from what the package already holds: `id`, `title`, `type: "Series"` (#15),
+`series_id` (the reservation's series GUID), `licensor` (profile), `season_number` /
+`episode_number`, `synopsis` and `short_synopsis` (the metadata stage's ≤ 110 synopsis for both
+until a ≤ 250 long one exists), `rating` (feed, must be on the allowed list), `release_date`
+(pub date), `country_of_origin`, `genres` (profile genre), `tags` (keywords), the three
+`original_*_filename`s, `send_to_frequency: true`. `duration_minutes` is left out; Studio reads it
+from the file.
+
+### Prerequisites on Javi's side
+
+1. **Ad breaks in milliseconds.** The API takes only `ad_break_frames` (`HH:MM:SS;FF`), and
+   `buildFeed` converts frames back to ms for `frequency:cuepoints`. The pipeline has ms and the
+   source fps. Converting ms → drop-frame timecode → ms is the lossy round trip Q3 rules out. So:
+   `ad_breaks_ms` plus `source_frame_rate` on the API and on `titles`, and `buildFeed` emits the ms
+   directly. Until then the pipeline sends no ad breaks, and the item lands in Studio without them.
+2. **An "ad breaks already QC'd" flag** on the call, which Javi asked for, so pipeline items don't
+   enter his QC Programs queue.
+3. **Series must exist first.** `series_id` / `series` must match an existing Studio series. Series
+   onboarding has to reach Studio before the first episode: `POST /api/series` from the same
+   outbox, or by hand. Today it reaches the Master Tracker only (`add-series`).
+4. **Suffixed re-ingest GUIDs.** Studio's feed `guid` is the title id, so a `-1` re-ingest can't be
+   expressed yet. Per the meeting, a separate table or flag holds the feed GUID; until it exists,
+   forced re-ingests stay on the mini's own feeds.
+5. **A `source` on API-created titles** (`ingest-platform`), so Studio can tell pipeline titles
+   from hand-entered ones. Small, and it makes the prototype panel's join exact.
+
+### The trade-off, stated plainly
+
+For a Studio-run channel, **feed publication becomes dependent on Studio being up** (Vercel plus
+Supabase). Today the mini writes SST's and MTN's feeds itself, so an item reaches Frequency even
+while Supabase is paused. After the switch, an item downloaded and uploaded during a Studio outage
+waits in the outbox; Frequency sees it when Studio is back. Ingest doesn't stop, publication
+pauses. The outage table in §3 gains a row:
+
+| Scenario | Ingest pipeline | What is lost |
+|---|---|---|
+| **Studio API unreachable, internet up** | download, package and upload continue; `studio_submit` entries wait and retry | nothing, but new items reach Frequency late. The watch in the tracker (warn / alert / final) shows how late |
+
+That is acceptable for Don Lemon and for a low-volume channel. Whether it is acceptable for SST
+and MTN (708 and 991 items in the tracker) is the owner's call per channel, and nothing forces it:
+those feeds can stay mini-written indefinitely, and Studio still gets the title through the same
+call with `send_to_frequency: false`.
+
+### Cutover, per channel
+
+A channel's feed has exactly one writer. Switching one means, in a single deploy: flip
+`channels.feed_enabled` on Javi's side, and remove the channel from the mini's `mrss_publish`
+(a per-channel setting, `studio_submit_channels`, in `service.json`). Order:
+
+1. Javi: prerequisites 1, 2 and 5 (3 and 4 can follow).
+2. Mini: the outbox stage behind the per-channel setting, with a `--dry-run` that builds and
+   validates payloads without sending, like `tracker-titles-replay --dry-run`. Tests on the
+   pattern of the Titles outbox tests. Matrix pass before deploy (wiki `ingest`).
+3. Against Trey's dev project with `send_to_frequency: false`. **Check first that the dev
+   project's feed S3 settings don't point at the live `metaFiles/Frequency/` prefix**: `publishFeed`
+   uploads wherever `FEEDS_BUCKET` says, and a dev republish must never touch a real feed.
+4. First live channel: a low-volume one. Huberman Lab (4 tracker items), or a new channel.
+   Not Swerve Combat: that feed is Replay-Automation's own lane.
+5. SST and MTN last, if at all (see the trade-off).
+
+### What this leaves of the merge plan
+
+Steps 1–4 of the Summary stand. Step 5 splits: **5a**, titles going forward through the API
+(this section), then **5b**, the full Master Tracker import into Javi's project once the schema
+has stopped moving. The five proposed migrations stay proposals; the one-way mirror in the
+prototype (`prototype_pipeline_state`) is still the only thing Studio reads from the pipeline, and
+it stays read-only.
