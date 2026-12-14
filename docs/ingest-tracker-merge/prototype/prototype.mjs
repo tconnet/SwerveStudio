@@ -98,6 +98,22 @@ export async function readView() {
   });
 }
 
+// One title's pipeline record, for the panel on Studio's title page. null when the pipeline has no
+// record of it (manual titles, or an item the sync hasn't reached yet).
+export async function readPipelineFor(titleId) {
+  const id = String(titleId ?? "").toLowerCase();
+  if (!UUID.test(id)) return null;
+  const { data, error } = await studio().from(TABLE).select("title_id, payload, updated_at").eq("title_id", id).limit(1);
+  if (error) throw new Error(`${TABLE}: ${error.message}`);
+  const row = data[0];
+  if (!row) return null;
+  const p = row.payload ?? {};
+  const reasons = [];
+  if (p.source === "tracker" && !p.updated_in_mt) reasons.push("not in the Master Tracker yet");
+  if (p.cue_points_ms > 0) reasons.push(`${p.cue_points_ms} ad breaks stored in milliseconds; frames need the source frame rate (Q3)`);
+  return { title_id: row.title_id, pipeline: p, reasons, mirrored_at: row.updated_at };
+}
+
 // Mini side: read the ledger (read-only) into one snapshot per title GUID.
 async function readLedger(path) {
   const { DatabaseSync } = await import("node:sqlite");
@@ -119,21 +135,42 @@ async function readLedger(path) {
 // from elsewhere use an SSH tunnel to its localhost port, or set TRACKER_TOKEN for network access.
 async function readTracker(baseUrl) {
   const headers = process.env.TRACKER_TOKEN ? { Authorization: `Bearer ${process.env.TRACKER_TOKEN}` } : {};
-  const res = await fetch(new URL("/api/ingests", baseUrl), { headers, signal: AbortSignal.any([AbortSignal.timeout(20_000), shutdown.signal]) });
-  if (!res.ok) throw new Error(`tracker /api/ingests: HTTP ${res.status}`);
-  const items = await res.json();
-  if (!Array.isArray(items)) throw new Error("tracker /api/ingests did not return a list");
+  const get = async (path) => {
+    const res = await fetch(new URL(path, baseUrl), { headers, signal: AbortSignal.any([AbortSignal.timeout(20_000), shutdown.signal]) });
+    if (!res.ok) throw new Error(`tracker ${path}: HTTP ${res.status}`);
+    const body = await res.json();
+    if (!Array.isArray(body)) throw new Error(`tracker ${path} did not return a list`);
+    return body;
+  };
+  const [items, failures] = await Promise.all([get("/api/ingests"), get("/api/failures")]);
+  // Open failures carry no GUID or ingest id (the pipeline reports them by channel and title), so
+  // they attach to items the same way the tracker's own dedupe does.
+  const openFailures = new Map();
+  for (const f of failures) {
+    if (!f || f.resolvedAt || !f.title) continue;
+    const key = `${f.channel ?? ""}\u0000${f.title}`;
+    (openFailures.get(key) ?? openFailures.set(key, []).get(key)).push({
+      id: f.id, stage: f.stage ?? null, message: f.message ?? null, occurrences: f.occurrences ?? 1, last_seen_at: f.lastSeenAt ?? f.updatedAt ?? null,
+    });
+  }
   return items.filter((i) => i && i.guid).map((i) => ({
     title_id: String(i.guid).toLowerCase(),
     payload: {
       source: "tracker", ingest_id: i.id, channel: i.channelId ?? null, title: i.title ?? null, series: i.series ?? null,
       season: i.season ?? null, episode: i.episode ?? null, stage: i.status ?? null, status: i.status ?? null,
-      assignee: i.assignee ?? null, priority: i.priority ?? null, program_created: !!i.programCreated,
-      frequency_video: !!i.frequencyVideoId, updated_in_mt: i.updatedInMT === true || i.updatedInMT === "Yes",
-      watch: i.ingestWatch?.state ?? "ok", rating: i.rating ?? null,
+      assignee: i.assignee ?? null, priority: i.priority ?? null, task_type: i.taskType ?? null,
+      program_created: !!i.programCreated, updated_in_mt: i.updatedInMT === true || i.updatedInMT === "Yes",
+      frequency_video: !!i.frequencyVideoId, frequency_video_id: i.frequencyVideoId ?? null, frequency_status: i.frequencyStatus ?? null,
+      frequency_programs: Number(i.frequencyPrograms) || 0, frequency_ad_breaks: Number(i.frequencyAdBreaks) || 0,
+      frequency_available_at: i.frequencyAvailableAt ?? null, frequency_checked_at: i.frequencyCheckedAt ?? null,
+      watch: i.ingestWatch?.state ?? "ok", watch_since: i.ingestWatch?.since ?? null, rating: i.rating ?? null,
       description_chars: String(i.description ?? "").length,
       cue_points_ms: Array.isArray(i.cuepoints) ? i.cuepoints.length : 0,
-      pub_date: i.pubDate ?? null, first_seen_at: i.firstSeenAt ?? null,
+      cue_points: Array.isArray(i.cuepoints) ? i.cuepoints.filter((n) => Number.isFinite(n)).slice(0, 50) : [],
+      duration_min: Number.isFinite(i.durationMin) ? i.durationMin : null, asset_name: i.assetName ?? null,
+      pub_date: i.pubDate ?? null, first_seen_at: i.firstSeenAt ?? null, ingested_at: i.ingestedAt ?? null,
+      media_expires_at: i.mediaExpiresAt ?? null, tracker_updated_at: i.updatedAt ?? null,
+      failures: openFailures.get(`${i.channelId ?? ""}\u0000${i.title ?? ""}`) ?? [],
     },
   }));
 }

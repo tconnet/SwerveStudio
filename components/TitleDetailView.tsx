@@ -7,6 +7,7 @@ import { dealLabel } from "@/lib/deals";
 import { Suspense } from "react";
 import { EditLink } from "./ingest/EditorsOnly";
 import { PlatformsBox, TitlePlatforms } from "./TitlePlatforms";
+import { PipelinePrototypePanel } from "./PipelinePrototypePanel";
 
 // Awaits params, so it must be rendered inside <Suspense>.
 export async function TitleDetailView({ source, params }: { source: TitleSource; params: Promise<{ id: string }> }) {
@@ -71,6 +72,14 @@ export async function TitleDetailView({ source, params }: { source: TitleSource;
         <div className="mt-4">
           <Suspense fallback={<PlatformsBox><p className="text-sm text-muted">Loading platforms…</p></PlatformsBox>}>
             <TitlePlatforms titleId={t.id} licensorId={t.licensor?.id ?? null} />
+          </Suspense>
+        </div>
+      )}
+      {!archived && (
+        <div className="mt-4">
+          {/* PROTOTYPE ONLY: what the ingest pipeline knows about this title (see docs/ingest-tracker-merge/prototype). */}
+          <Suspense fallback={null}>
+            <PipelinePrototypePanel titleId={t.id} />
           </Suspense>
         </div>
       )}

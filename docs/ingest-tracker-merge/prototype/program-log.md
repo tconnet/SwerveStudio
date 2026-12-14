@@ -112,3 +112,17 @@ below are out of 10 and are not comparable with the 7/7 above.
   teardown left exactly those 1,710 rows.
 - `screenshot-real-data-2026-12-14.png` was taken by the eval's S10 while its fixtures were
   loaded, so it shows 1,794 rows: 1,710 real and 84 `PROTO-`.
+
+## Title-page panel (2026-12-14, owner request; outside the loop)
+
+- `components/PipelinePrototypePanel.tsx` renders what the pipeline knows about a title at the
+  bottom of Studio's title page (`TitleDetailView.tsx`, one line added). It reads one row through
+  `readPipelineFor(titleId)` and fails soft.
+- `sync --tracker` now carries the full tracker record per item (Frequency video/program/status,
+  cue points in ms, duration, dates, source file) and attaches open failures by channel and title.
+  Today none of the 52 open failures matched an item: they are pre-feed (metadata, download).
+- Verified on the owner's running dev server against a real title; `tsc` and `eslint` clean.
+  `screenshot-title-panel-2026-12-14.png` is the panel on `002b696f…` (Warehouse Cricket, SST).
+- The frozen eval could not run this time: Next refuses a second `next dev` while the owner's dev
+  server holds the worktree. To be re-run when that server is stopped. Last full run: 10/10 at
+  `6a17d16` with real data present.
