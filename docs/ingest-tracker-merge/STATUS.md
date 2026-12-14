@@ -5,6 +5,63 @@ Each entry says what was run and what it returned. "Unverified" means not checke
 
 ## 2026-12-14
 
+### Meeting with Javi, 2026-12-14 (from the transcript; it is auto-transcribed and garbled in places, so each reading below is marked)
+
+Decided, as far as the transcript shows:
+- **Q2 synopsis:** keep a cap. 250 stays unless raising it to 500 clears a lot of rows, which Trey
+  would check; otherwise shorten the long ones (Claude can draft shorter versions). *Clear.*
+- **Q1 rating:** no `R`, no `TV-MA`; the allowed list stays as it is. Trey will look at the 4
+  TV-MA/R rows. `NR` was not added as far as I can read it ("the rating is the same"), which
+  leaves 1,034 NR rows needing a rating in the sheet. *Owner should confirm the NR reading.*
+- **Q3 ad breaks:** store milliseconds plus the **source video's frame rate**, captured at ingest
+  (yt-dlp has it); Studio's back end can also read frame rate and duration from the Wasabi file at
+  ingest. QC people keep pasting Frequency's frames (29.97/30) and the front end converts to ms.
+  AI-suggested breaks are saved first and updated after QC. *Clear.*
+- **Issue #3, suffixed GUIDs:** agreed. `titles.id` stays a canonical UUID; the suffixed feed GUID
+  lives in a separate table or flag. Javi will check Frequency for dash-ones; he believes none are
+  in the Master Tracker. *Clear.*
+- **PR #2 and issue #1 (Deal ID):** not resolved; Javi didn't recall the PR, and Ariel's call cut
+  the Deal ID discussion short. Trey shared the asks page. *Open.*
+- **QC:** Javi wants the ingest API to accept "ad breaks already QC'd" so pipeline items skip his
+  QC Programs queue, leaving that page for AI-suggested breaks. *Clear.*
+
+Direction change, from Javi:
+- Studio now has an **ingest API**. The flow he designed: download, prepare metadata, upload the
+  files to Wasabi, then call the API. Studio checks the file exists in Wasabi (rejects the ingest
+  if not), writes the title, and with a flag ingests it into Frequency and **rewrites the channel's
+  MRSS feed** itself. One feed per channel; a licensor's `primary_channel_id` decides which.
+- **His next step for us: integrate titles going forward through that API, not import the whole
+  Master Tracker.** The full import waits until the schema settles ("doesn't make sense to bring
+  all the master tracker if we're going to make more changes to the database").
+- **Design consequence, not yet decided:** the mini's pipeline currently writes its own MRSS feeds
+  and triggers Frequency ingest. Under Javi's flow those move into Studio, and the pipeline's last
+  stage becomes a Studio API call. The invariant stands: that call must be an outbox-and-retry
+  stage, so ingest keeps running when Studio or the network is down. The design README needs a
+  section on this before the merge continues.
+- Javi offered his Supabase project (`hofkamcnscdlbboayusm`) for shared development ("it says
+  production but it's really development"). **Hard rule 1 is unchanged until the owner says
+  otherwise**; this session has not written to it.
+- Javi's scheduling tool (built in Claude: fixed blocks, flexible airings, shelf life, nightly check
+  of the Frequency schedule) should eventually live in Studio.
+- Trey: the Ingest Tracker merge "in the next couple of days".
+
+### Prototype: pipeline panel on the title page (`tconnet/pipeline-prototype`)
+
+- `components/PipelinePrototypePanel.tsx`, rendered at the bottom of every non-archived title page
+  by a one-line addition to Javi's `TitleDetailView.tsx`. Read-only. It shows the tracker status,
+  priority and task, assignee, channel, Master Tracker tick, ingest watch, open failures, the
+  Frequency video/program/status, ad breaks as `H:MM:SS.mmm` with a note that frames need the
+  source frame rate (Q3), duration, dates, source file, and when the mirror last ran. Fails soft:
+  an error or a missing record shows a one-line note, never breaks the page.
+- `sync --tracker` now also reads `/api/failures` and attaches open failures by channel and title,
+  the way the tracker dedupes them. Today 0 of 52 open failures matched any item: they are at
+  pre-feed stages (metadata, download), so the tracker has no ingest for them yet.
+- Verified on the running dev server against a real title (`002b696f…`, Warehouse Cricket, SST):
+  Done, 1 program, 5 cue points, all fields populated. `tsc` and `eslint` clean.
+- The frozen eval could not run: it starts its own `next dev`, and Next refuses while the owner's
+  dev server holds the worktree ("Another next dev server is already running", PID 9110). Not a
+  regression; to be re-run when that server is stopped.
+
 ### Dev project: brought up to Javi's schema (owner-approved)
 
 The prototype worktree runs `origin/main`, whose Titles Tracker reads `public.platforms`, but
