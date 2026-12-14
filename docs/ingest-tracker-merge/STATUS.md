@@ -39,8 +39,9 @@ Direction change, from Javi:
   stage, so ingest keeps running when Studio or the network is down. The design README needs a
   section on this before the merge continues.
 - Javi offered his Supabase project (`hofkamcnscdlbboayusm`) for shared development ("it says
-  production but it's really development"). **Hard rule 1 is unchanged until the owner says
-  otherwise**; this session has not written to it.
+  production but it's really development"). **Owner decision, 2026-12-14: keep using the dev
+  project `inltgbnnccsinqvyygnr` for now.** Hard rule 1 stands: nothing writes to Javi's project.
+  Revisit once the API-based flow exists and the throwaway prototype table is gone.
 - Javi's scheduling tool (built in Claude: fixed blocks, flexible airings, shelf life, nightly check
   of the Frequency schedule) should eventually live in Studio.
 - Trey: the Ingest Tracker merge "in the next couple of days".
