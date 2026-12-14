@@ -126,3 +126,39 @@ below are out of 10 and are not comparable with the 7/7 above.
 - The frozen eval could not run this time: Next refuses a second `next dev` while the owner's dev
   server holds the worktree. To be re-run when that server is stopped. Last full run: 10/10 at
   `6a17d16` with real data present.
+
+## Titles going forward: the Studio ingest API flow, built and run (2026-12-14)
+
+Owner: build the integration on our branches without waiting on Javi. Done on both sides and run
+once for real against the owner's dev project.
+
+- **Mini side** (`tconnet/studio-submit` in the MacBook clone, `0cc81db`; patch in the session
+  scratchpad): `studio_submit.py`, an outbox stage shaped like the Titles outbox. Enqueue is a local
+  write in the publish settlement; the HTTP call happens only in the sync cycle. Bounded retry
+  (60 s × 2ⁿ, cap 1 h, 12 attempts). Idempotent on the title GUID. Creates the licensor (with its
+  primary channel) and the series first when Studio lacks them. Off by default
+  (`studio_submit_enabled`), per channel code. 14 new tests; 40 pass with the config and Titles
+  worker modules.
+- **Studio side** (`85da3c4`): `POST /api/titles` takes `source_files` (the pipeline's Wasabi keys,
+  copied into Studio's path with the originals kept), `ad_breaks_ms`, `source_frame_rate`,
+  `ad_breaks_qc`, `source`. `buildFeed` emits cue points straight from milliseconds. Migration
+  `20261214210000_pipeline_title_fields` applied to the dev project only.
+- **Run** (8 s): a real MTN episode published by the pipeline 2026-12-14 22:30 UTC, "Trump's G20
+  Disaster Just Got Even Worse", `72630051…`, not yet in Studio. Studio created licensor
+  Meidas Touch Network (primary channel meidas-touch), series The MeidasTouch Podcast, and the
+  title (S2E561, TV-G, two ad breaks at 278,740 and 691,120 ms, `source: ingest-platform`, Sling ID
+  generated). It copied the three files to
+  `MeidasTouchNetwork/TheMeidasTouchPodcast/MEID_TheMeidasTouchPodcast_S02E561.*`; the originals
+  under `videos/IdpHI1l6ubo/` are unchanged (sizes checked). Frequency status "In MRSS feed". The
+  feed Studio would publish has the item with `cuepoints 278740,691120` and a signed link to the
+  copy. It was not uploaded: the dev project has no `FEEDS_AWS_*` keys, and the response says so.
+- The title page shows it with the pipeline panel (ING-1744, Frequency video, two cue points).
+  `screenshot-api-submit-title-2026-12-14.png`, `screenshot-api-submit-panel-2026-12-14.png`.
+
+Dev-only state this left behind: `channels.meidas-touch.feed_enabled = true` in the dev project;
+one licensor, one series and one title created there; three copied objects in the real Wasabi
+bucket under the Master Tracker path (harmless duplicates of published files).
+
+Not done: the source frame rate is null (the pipeline doesn't record fps yet); genres are not
+sent (the profile's "news, politics" aren't Roku genre names); the stage isn't deployed on the
+mini; the frozen eval didn't run (the owner's dev server holds the worktree).
