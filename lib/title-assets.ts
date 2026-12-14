@@ -1,7 +1,7 @@
 import "server-only";
 import sharp from "sharp";
 import { ApiError } from "./api";
-import { head, list, move, read, remove, wasabiConfigured, write, type WasabiObject } from "./wasabi";
+import { copy, head, list, move, read, remove, wasabiConfigured, write, type WasabiObject } from "./wasabi";
 
 // Before a title is added, its files must be in Wasabi:
 // - video, captions and thumbnail at <file path><asset filename>.mp4 / .srt / .jpg. When they're elsewhere in the
@@ -23,9 +23,12 @@ export type AssetInput = {
   file_path: string; asset_filename: string;
   original_video_filename?: string | null; original_captions_filename?: string | null; original_art_filename?: string | null;
   textless_art_filename?: string | null; vertical_art_filename?: string | null;
+  // PROTOTYPE (design README §7): the ingest pipeline's own Wasabi keys for a title's files. They live under
+  // YouTube-ID keys that must never move, so Studio copies them into its path and keeps the originals.
+  source_files?: { video?: string | null; captions?: string | null; thumbnail?: string | null } | null;
 };
 
-type Step = { kind: Kind; from: WasabiObject; to: string; convert: boolean };
+type Step = { kind: Kind; from: WasabiObject; to: string; convert: boolean; keep?: boolean };
 
 const basename = (key: string) => key.slice(key.lastIndexOf("/") + 1);
 const extOf = (name: string) => (/\.[a-z0-9]{2,4}$/i.exec(name)?.[0] ?? "").toLowerCase();
@@ -72,7 +75,18 @@ export async function prepareTitleAssets(t: AssetInput): Promise<AssetPlan> {
     const target = path + t.asset_filename + EXT[kind];
     if (byName.get(basename(target))?.some((o) => o.key === target) || (await head(target)) !== null) continue;
 
-    const names = candidates(kind, t.asset_filename, t[ORIGINAL_FIELD[kind] as keyof AssetInput]);
+    // A pipeline title: its file is wherever the pipeline put it. Copy it into place; the original stays.
+    const source = t.source_files?.[kind]?.trim();
+    if (source) {
+      const ext = extOf(source);
+      if (!ACCEPTED[kind].includes(ext)) { errors[ORIGINAL_FIELD[kind]] = `${LABEL[kind]} ${source} is ${ext || "without an extension"}; it needs to be ${ACCEPTED[kind].join(" or ")}.`; continue; }
+      const size = await head(source);
+      if (size === null) { errors[ORIGINAL_FIELD[kind]] = `${LABEL[kind]} ${source} isn't in Wasabi.`; continue; }
+      steps.push({ kind, from: { key: source, size }, to: target, convert: false, keep: true });
+      continue;
+    }
+
+    const names = candidates(kind, t.asset_filename, t[ORIGINAL_FIELD[kind] as keyof AssetInput] as string | null | undefined);
     let found: WasabiObject | null = null;
     let problem: string | null = null;
     for (const name of names) {
@@ -97,6 +111,8 @@ export async function prepareTitleAssets(t: AssetInput): Promise<AssetPlan> {
   for (const field of ["textless_art_filename", "vertical_art_filename"] as const) {
     const name = t[field]?.trim();
     const label = field === "textless_art_filename" ? "Textless art" : "Vertical art";
+    // Pipeline titles carry one 16x9 artwork; the series' textless and vertical art are filled in later.
+    if (!name && t.source_files) continue;
     if (!name) errors[field] = `${label} filename is required (or set it on the series).`;
     else if (!byName.has(name) && (await head(path + name)) === null) {
       const real = [...new Set(lookup(name).map((o) => basename(o.key)))];
@@ -114,6 +130,8 @@ export async function prepareTitleAssets(t: AssetInput): Promise<AssetPlan> {
         const jpg = await sharp(await read(s.from.key)).flatten({ background: "#ffffff" }).jpeg({ quality: 92 }).toBuffer();
         await write(s.to, jpg, "image/jpeg");
         await remove(s.from.key);
+      } else if (s.keep) {
+        await copy(s.from, s.to);
       } else {
         await move(s.from, s.to);
       }

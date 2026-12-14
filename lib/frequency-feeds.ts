@@ -114,11 +114,11 @@ function format(t: FeedTitle): { format: string; type: string } {
 type FeedTitle = {
   id: string; title: string; type: string | null; synopsis: string | null; short_synopsis: string | null; release_date: string | null;
   rating: string | null; duration_minutes: number | null; country_of_origin: string | null; tags: string[] | null;
-  season_number: number | null; episode_number: number | null; ad_break_frames: string[] | null;
+  season_number: number | null; episode_number: number | null; ad_break_frames: string[] | null; ad_breaks_ms: number[] | null;
   file_path: string | null; asset_filename: string | null; series_id: string | null;
   series: { id: string; name: string; synopsis: string | null; rating: string | null; country: string | null } | null;
 };
-const TITLE_COLS = "id, title, type, synopsis, short_synopsis, release_date, rating, duration_minutes, country_of_origin, tags, season_number, episode_number, ad_break_frames, file_path, asset_filename, series_id";
+const TITLE_COLS = "id, title, type, synopsis, short_synopsis, release_date, rating, duration_minutes, country_of_origin, tags, season_number, episode_number, ad_break_frames, ad_breaks_ms, file_path, asset_filename, series_id";
 
 export type FeedProblem = { title_id: string; title: string; error: string };
 
@@ -141,7 +141,10 @@ async function itemXml(t: FeedTitle, channel: Channel): Promise<string> {
   if (!description) throw new Error("No synopsis.");
   const [video, captions, thumb] = await Promise.all([signed(`${base}.mp4`), captionsSize == null ? null : signed(`${base}.srt`), signed(`${base}.jpg`)]);
   const f = format(t);
-  const cues = cuepointsMs(t.ad_break_frames);
+  // Pipeline titles carry cue points in milliseconds already (design README §7, Q3); no frame round trip.
+  const cues = t.ad_breaks_ms?.length
+    ? [...new Set(t.ad_breaks_ms.filter((ms) => Number.isInteger(ms) && ms > 0))].sort((a, b) => a - b).join(",")
+    : cuepointsMs(t.ad_break_frames);
   const duration = t.duration_minutes ? ` duration="${Math.round(Number(t.duration_minutes) * 60)}"` : "";
   return [
     "<item>",

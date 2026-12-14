@@ -47,7 +47,34 @@ export const TITLE_SPEC: Spec = {
   sling_category: { type: "text", oneOf: SLING_CATEGORIES },
   analytics_category: { type: "text" },
   deal_id: { type: "uuid" }, // deals.id
+  // PROTOTYPE (design README §7, Q3): ad breaks as the pipeline measures them.
+  source_frame_rate: { type: "number", min: 0 }, // the source video's fps, so frames can be derived from ad_breaks_ms
+  ad_breaks_qc: { type: "text", oneOf: ["ai_suggested", "qc_passed"] },
+  source: { type: "text", max: 40 }, // where the title came from, e.g. "ingest-platform"
 };
+
+// ad_breaks_ms: whole milliseconds, ascending, no duplicates. Validated by hand: the spec has no integer-list type.
+function parseAdBreaksMs(v: unknown): number[] | undefined {
+  if (v === undefined) return undefined;
+  if (v === null) return [];
+  if (!Array.isArray(v) || !v.every((n) => Number.isInteger(n) && n >= 0))
+    throw new ApiError(400, "Some fields are invalid.", { ad_breaks_ms: "Must be a list of whole milliseconds (0 or more)." });
+  return [...new Set(v as number[])].sort((a, b) => a - b);
+}
+// source_files: the pipeline's Wasabi keys for the video, captions and thumbnail.
+function parseSourceFiles(v: unknown): AssetInput["source_files"] | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== "object" || Array.isArray(v)) throw new ApiError(400, "Some fields are invalid.", { source_files: "Must be an object with video, captions and thumbnail keys." });
+  const o = v as Record<string, unknown>;
+  const key = (k: string): string | null => {
+    if (o[k] == null) return null;
+    if (typeof o[k] === "string" && /^\S{3,500}$/.test(o[k] as string)) return o[k] as string;
+    throw new ApiError(400, "Some fields are invalid.", { source_files: `${k} must be a Wasabi object key.` });
+  };
+  const out = { video: key("video"), captions: key("captions"), thumbnail: key("thumbnail") };
+  if (!out.video) throw new ApiError(400, "Some fields are invalid.", { source_files: "video is required." });
+  return out;
+}
 
 // series (a name) → series_id. Throws a 400 when no active series has that name, or several do.
 async function resolveSeriesName(values: Record<string, unknown>) {
@@ -66,11 +93,14 @@ async function resolveSeriesName(values: Record<string, unknown>) {
 // Used by POST /api/titles and the Ingest Titles form.
 // send_to_frequency: true also adds it to its licensor's primary channel MRSS feed (lib/frequency-feeds.ts).
 export async function createTitle(input: Record<string, unknown>, opts: { by: string; source: UpdateSource }) {
-  const { send_to_frequency: send, ...body } = input;
+  const { send_to_frequency: send, ad_breaks_ms: adBreaksMsIn, source_files: sourceFilesIn, ...body } = input;
   if (send !== undefined && typeof send !== "boolean")
     throw new ApiError(400, "Some fields are invalid.", { send_to_frequency: "Must be true or false." });
+  const adBreaksMs = parseAdBreaksMs(adBreaksMsIn);
+  const sourceFiles = parseSourceFiles(sourceFilesIn);
   const { values, errors } = validate(body, TITLE_SPEC);
   throwIfErrors(errors);
+  if (adBreaksMs !== undefined) values.ad_breaks_ms = adBreaksMs;
   await resolveSeriesName(values);
 
   const { licensor, genres: genreNames, ...row } = values;
@@ -114,7 +144,7 @@ export async function createTitle(input: Record<string, unknown>, opts: { by: st
   row.vertical_art_filename ??= series?.vertical_art_filename ?? null;
 
   // All the title's files must be in Wasabi; misplaced or originally-named ones are moved into place first.
-  const files = await prepareTitleAssets(row as unknown as AssetInput);
+  const files = await prepareTitleAssets({ ...(row as unknown as AssetInput), source_files: sourceFiles ?? null });
   Object.assign(row, files.art);
   await files.run();
 

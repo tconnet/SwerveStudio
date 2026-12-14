@@ -58,8 +58,9 @@ const copySource = (key: string) => `${BUCKET}/${key.split("/").map(encodeURICom
 const MAX_SINGLE_COPY = 5 * 1024 ** 3; // S3/Wasabi limit for a one-shot copy
 const PART = 1024 ** 3;
 
-// Server-side copy, in parts for objects over 5 GB.
-async function copy(from: WasabiObject, to: string) {
+// Server-side copy, in parts for objects over 5 GB. Exported for pipeline titles, whose published keys
+// must never move (wiki ingest, "Archive keys"): Studio copies them into its own path and leaves the originals.
+export async function copy(from: WasabiObject, to: string) {
   if (from.size <= MAX_SINGLE_COPY) {
     await s3().send(new CopyObjectCommand({ Bucket: BUCKET, Key: to, CopySource: copySource(from.key) }));
     return;
