@@ -3,6 +3,68 @@
 Coordination notes for the work in [README.md](README.md). Newest first.
 Each entry says what was run and what it returned. "Unverified" means not checked.
 
+## 2026-12-14
+
+### Ingest Tracker: Swerve Combat feed: DEPLOYED, verified
+
+- tconnet/swerve-ingest-platform#16 (requested by the Replay-Automation coordinator; owner said
+  "deploy #16" in this session) merged as `1b60f0d`. Deployed 09:11 PST with
+  `~/ingest-tracker-data/update-service.sh`: its checks passed, `db.json` was backed up to
+  `data/backups/db-pre-update-20261214-091152.json`, and the service was restarted. Health reports
+  `1b60f0d`.
+- Live channels: swerve, meidas, huberman, combat (SC). The new channel is saved in `db.json`, and
+  `check-channels.js` passes against the deployed code.
+- The feed sync created 7 combat items (`ING-1704` to `ING-1710`). The Frequency Studio sync at 09:14
+  matched all 7, each with a video ID and a program. Watch state ok on all 7, so no false alerts.
+- Rollback: `git -C ~/services/swerve-ingest-platform reset --keep e5f13c8`, restart, and restore
+  the pre-update `db.json`.
+- Seen in the tracker's error log before the deploy (08:48): "Duplicate GUID in Master Tracker at
+  rows 5626 and 5627". The first Master Tracker sync after the deploy succeeded. Not investigated.
+
+### Dev project: Master Tracker re-imported
+
+Owner said "go on the prototype". Ran `npm run import:mt` for licensors, then series, then titles
+against `inltgbnnccsinqvyygnr` only, dry-run first:
+
+| Tab | Written | Skipped |
+|---|---|---|
+| licensors | 110 | 0 |
+| series | 285 | 54 (synopsis length 38, short synopsis 19, other) |
+| titles | 6,148 | 2,663 (synopsis > 250: 1,186, rating: 394, ad-break format: 342, Sling Category: 29, Series GUID: 8, other) |
+
+The skips are Q1–Q3 across the whole catalogue; Type no longer causes any. The importer does not
+drop titles with an unknown licensor: it leaves `licensor_id` null. That applied to 2,756 titles.
+The dev project now holds 6,150 titles.
+
+### How the tracker joins Studio (the measurement behind the prototype)
+
+| | 2026-12-10, before the re-import | 2026-12-14, after it |
+|---|---|---|
+| Tracker items | 1,599 | 1,710 (now including 7 combat) |
+| With a Studio title | 1,032 (65%) | **1,681 (98.3%)** |
+| Missing: Type-rejected before the fix | 505 | 0 |
+| Missing: not in the Master Tracker yet | ~30 | 29 |
+| With a licensor resolved in Studio | — | **7** (combat only) |
+
+For the tracker's own items, Q1 (Rating "NR") and Q2 (250-character synopsis) affect 0 rows. Q3 is a
+conversion: 1,254 items carry ad breaks in milliseconds. Q4 was our bug, now fixed. **The licensors
+missing from the Master Tracker's Licensors tab are now the largest gap:** 1,674 of the 1,681 matched
+titles have no Studio licensor.
+
+### Prototype on real data: WORKING (`tconnet/pipeline-prototype` `6a17d16`, on fork)
+
+- `sync --tracker <url>` mirrors the live tracker (read-only GET, through an SSH tunnel to the
+  mini's localhost) into `prototype_pipeline_state`. It takes about 2 s for 1,710 rows, and a
+  second run leaves exactly 1,710 rows.
+- `/pipeline-prototype` shows totals, the reasons rows aren't fully in Studio, and a row per item:
+  channel, status, Studio title, licensor, Frequency state and reasons.
+  Screenshot: `docs/ingest-tracker-merge/prototype/screenshot-real-data-2026-12-14.png`. It was taken
+  during the eval, so it includes 84 `PROTO-` fixture rows.
+- The frozen eval (`180bd42`, 10 scenarios) still scores 10/10 with the real rows present.
+- Not yet: the sync runs by hand from the MacBook, not on a schedule or on the mini. Licensor
+  names for unlinked titles aren't shown, because tracker items don't carry one. `readView()` takes
+  about 4 s.
+
 ## 2026-12-10
 
 This entry supersedes the 2026-12-09 entries below wherever they disagree.
