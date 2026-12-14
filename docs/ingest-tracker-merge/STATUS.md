@@ -46,6 +46,25 @@ Direction change, from Javi:
   of the Frequency schedule) should eventually live in Studio.
 - Trey: the Ingest Tracker merge "in the next couple of days".
 
+### §7 built and run on real data: a pipeline title submitted into dev Studio
+
+Owner: "just make the integration and let me see how it works." Both ends built on our branches;
+nothing asked of Javi. Details and screenshots in the prototype branch's `program-log.md`.
+- Mini: `studio_submit.py` outbox stage + service wiring, off by default, `tconnet/studio-submit`
+  `0cc81db` (MacBook clone; not deployed). 40 tests pass.
+- Studio (`tconnet/pipeline-prototype` `85da3c4`, fork): the API takes the pipeline's Wasabi keys and
+  copies them into Studio's path (published keys never move), ad breaks in ms, `source`.
+- One real MTN episode went through in 8 s: licensor, series and title created in the dev project,
+  files copied, feed item built with ms cue points, title page shows the pipeline panel.
+- **Conflict found and resolved:** the pipeline archives under YouTube-ID keys; Studio verifies at
+  the Master Tracker formula path and searches only the licensor folder. Resolved by `source_files`
+  + server-side copy, keeping the originals.
+- Dev-only residue: Meidas feed enabled in the dev project; one licensor, series and title there;
+  three duplicate objects in the real Wasabi bucket under the MT path.
+- Open: fps not recorded by the pipeline (so `source_frame_rate` is null); genres not sent; the
+  dev feed can't upload (no keys, by design); `-1` re-ingest GUIDs still refused (terminal
+  `title_guid_invalid`) until the separate table exists.
+
 ### Design README §7 written: the Studio ingest API flow
 
 From Javi's `docs/API.md` and `lib/frequency-feeds.ts` (`f076df0`) and the mini at `853a1a1`.
