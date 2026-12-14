@@ -5,6 +5,19 @@ Each entry says what was run and what it returned. "Unverified" means not checke
 
 ## 2026-12-14
 
+### Dev project: brought up to Javi's schema (owner-approved)
+
+The prototype worktree runs `origin/main`, whose Titles Tracker reads `public.platforms`, but
+`inltgbnnccsinqvyygnr` was last migrated 12-07, so the page failed with "Could not find the table
+'public.platforms'". With the owner's approval, `supabase db push` applied Javi's four pending
+migrations to the dev project only (dry-run first; none came from the prototype branch):
+`20261208170000_title_platform_status`, `20261209150000_channels_and_frequency_feeds`,
+`20261209160000_channel_feed_publish_status`, `20261209200000_drop_titles_women`.
+Result: 12 platforms, 60 statuses, 5 channels, and no `titles.women` column. The API sees all four
+tables. Titles (6,150) and the prototype's rows (1,715) are unchanged.
+**Consequence:** the merge branch's older importer still maps "Women", so future Master Tracker
+imports must run from the `origin/main` importer (the prototype worktree), not this branch.
+
 ### Ingest Tracker: Swerve Combat feed: DEPLOYED, verified
 
 - tconnet/swerve-ingest-platform#16 (requested by the Replay-Automation coordinator; owner said
