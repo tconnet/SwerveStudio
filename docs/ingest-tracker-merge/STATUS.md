@@ -3,6 +3,17 @@
 Coordination notes for the work in [README.md](README.md). Newest first.
 Each entry says what was run and what it returned. "Unverified" means not checked.
 
+## 2026-12-16
+
+### Prototype branch merged with Javi's main; dev project migrated
+
+`tconnet/pipeline-prototype` now includes `origin/main` `188e50d` (merge `266e659`, no conflicts).
+The dev project got Javi's ten pending migrations (`db push --include-all`; plain `db push` had
+skipped them because they predate our own 12-14 migration). Frozen eval 10/10 afterwards; the demo
+title and the panel read correctly under the new schema. Details in the prototype log.
+Note for next time: after any of our own migrations, `db push` needs `--include-all` to pick up
+older ones of Javi's.
+
 ## 2026-12-14
 
 ### Meeting with Javi, 2026-12-14 (from the transcript; it is auto-transcribed and garbled in places, so each reading below is marked)
