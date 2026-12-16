@@ -162,3 +162,18 @@ bucket under the Master Tracker path (harmless duplicates of published files).
 Not done: the source frame rate is null (the pipeline doesn't record fps yet); genres are not
 sent (the profile's "news, politics" aren't Roku genre names); the stage isn't deployed on the
 mini; the frozen eval didn't run (the owner's dev server holds the worktree).
+
+## Merged Javi's main; dev project level with it (2026-12-16)
+
+- `origin/main` `188e50d` merged as `266e659`: 22 commits, no conflicts, type-check clean after
+  `next typegen` (his new routes had made the generated route types stale). The prototype's changes
+  (source_files copy, ad_breaks_ms, feed cue points from ms, the panel) all survive the merge.
+- Ten of his migrations applied to the dev project with `db push --include-all` (plain `db push`
+  skips anything older than the newest applied version, which was ours): the seven from 12-11
+  (channels lose `slug`, all Frequency channels registered, licensors' primary channels, Bulwark
+  feed, Frequency program statuses, title platform URL), the two programming-protocols ones from
+  12-14, and the shelf-defaults one from 12-15.
+- Frozen eval (`180bd42`) on the merged code and schema: **10/10**, no `PROTO-` residue.
+- After the migrations: 8 channels in the dev project (Meidas, Bulwark and Don Lemon feeds on;
+  Meidas is the dev-only flag from 12-14); the demo title still reads with `source` and
+  `ad_breaks_ms`; licensors resolved in the mirror rose from 7 to 10.
