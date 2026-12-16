@@ -95,15 +95,17 @@ export const programKey = (a: Airing) => a.titleId ?? `${(a.series ?? "").toLowe
 
 export function ScheduleCalendar({ airings, monday, available, now, highlight }: {
   airings: Airing[]; monday: string; available: { from: string; to: string }; now: string;
-  highlight?: string | null; // a program key (programKey, = tracker title id when known): its airings stand out, the rest fade
+  // Program keys (programKey, = tracker title id when known) whose airings stand out while the rest fade.
+  highlight?: ReadonlySet<string> | null;
 }) {
   const days = DAY_NAMES.map((_, i) => addDays(monday, i));
   const byDay = segmentsByDay(airings, days);
   const today = etDate(now);
   const nowTop = (etMinutes(now) / 60) * HOUR;
   const [hover, setHover] = useState<Hover | null>(null);
-  // Hovering a block highlights every airing of the same program, unless the Recent episodes list is driving it.
-  const active = highlight ?? (hover ? programKey(hover.airing) : null);
+  // Hovering a block highlights every airing of the same program, unless the side panel (search or Recent episodes)
+  // is driving it.
+  const active = highlight ?? (hover ? new Set([programKey(hover.airing)]) : null);
   // The card is placed once, on hover, so drop it when the page scrolls under it.
   useEffect(() => {
     if (!hover) return;
@@ -159,13 +161,13 @@ export function ScheduleCalendar({ airings, monday, available, now, highlight }:
   );
 }
 
-function Block({ seg, onHover, highlight }: { seg: Segment; onHover: (h: Hover | null) => void; highlight?: string | null }) {
+function Block({ seg, onHover, highlight }: { seg: Segment; onHover: (h: Hover | null) => void; highlight?: ReadonlySet<string> | null }) {
   const { airing: a } = seg;
   const top = (seg.top / 60) * HOUR;
   const height = Math.max(((seg.bottom - seg.top) / 60) * HOUR, 2);
   const style = AGE_STYLES[a.ageClass];
   const age = a.kind === "vod" && a.ageDays !== null ? `${a.ageDays}d` : a.kind === "live" ? "LIVE" : a.kind === "premiere" ? "NEW" : null;
-  const match = highlight ? programKey(seg.airing) === highlight : null;
+  const match = highlight ? highlight.has(programKey(seg.airing)) : null;
   const cls = `absolute inset-x-0.5 overflow-hidden rounded-sm border-l-[3px] px-1.5 text-[11px] leading-tight text-foreground transition-[opacity,box-shadow] ${style.block} ${
     match ? "z-20 shadow-lg ring-2 ring-accent ring-offset-1 ring-offset-surface" : match === false ? "opacity-25" : ""}`;
   const content = height >= 16 && (

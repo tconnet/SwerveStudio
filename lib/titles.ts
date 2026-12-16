@@ -170,7 +170,7 @@ export async function createTitle(input: Record<string, unknown>, opts: { by: st
       [frequency] = await sendToFrequency([data.id], opts.by, opts.source);
     } catch (e) {
       console.error("Sending to Frequency failed", e instanceof Error ? e.message : e);
-      frequency = { channel: "", feed_url: null, items: 0, problems: [], published: false, error: e instanceof ApiError ? e.message : "Sending to Frequency failed." };
+      frequency = { channel: "", name: "", feed_url: null, items: 0, problems: [], published: false, error: e instanceof ApiError ? e.message : "Sending to Frequency failed." };
     }
   }
   return { ...data, genres: genres.map((g) => g.name), files_moved: files.moves, ...(frequency ? { frequency } : {}) } as Record<string, unknown> & { id: string };

@@ -1,7 +1,8 @@
 import { getCurrentUser, hasRole } from "@/lib/auth";
 import { getTitleFeed } from "@/lib/frequency-feeds";
-import { getTitlePlatforms, listPlatforms } from "@/lib/platforms";
+import { getTitlePlatforms, listPlatforms, type TitlePlatform } from "@/lib/platforms";
 import { SendToFrequency } from "./SendToFrequency";
+import { ValidateProgram } from "./ValidateProgram";
 import { PlatformRow } from "./PlatformRow";
 
 // "Platforms" section on a title's page: status on every platform (editable by editors) and the change history.
@@ -13,6 +14,7 @@ export async function TitlePlatforms({ titleId, licensorId }: { titleId: string;
   return (
     <PlatformsBox>
       <FeedLine feed={feed} titleId={titleId} editable={editable} />
+      <ProgramLine row={data.platforms.find((p) => p.platform.slug === "frequency")} titleId={titleId} editable={editable} />
       <div className="space-y-1.5">
         <div className="hidden grid-cols-[8rem_12rem_1fr_7.5rem_7.5rem_auto] gap-2 px-1 text-xs text-muted lg:grid">
           <span>Platform</span><span>Status</span><span>Platform ID · notes</span><span>Live on</span><span>Removed on</span><span />
@@ -68,6 +70,28 @@ function FeedLine({ feed, titleId, editable }: { feed: Awaited<ReturnType<typeof
         </div>
       ) : (
         <p className="text-muted">{ch.name} is this licensor&apos;s primary channel; its MRSS feed isn&apos;t run by Swerve Studio yet.</p>
+      )}
+    </div>
+  );
+}
+
+// Frequency program: created (by the ingest) → validated (by an operator, with the button here).
+function ProgramLine({ row, titleId, editable }: { row: TitlePlatform | undefined; titleId: string; editable: boolean }) {
+  const code = row?.status?.code;
+  if (code !== "program_created" && code !== "program_validated") return null;
+  const when = row!.updated_at ? row!.updated_at.slice(0, 16).replace("T", " ") + " UTC" : "";
+  const program = row!.platform_url ? (
+    <> (<a href={row!.platform_url} target="_blank" rel="noreferrer" className="text-accent hover:underline">{row!.platform_ref ? `program ${row!.platform_ref}` : "open in Frequency"} ↗</a>)</>
+  ) : row!.platform_ref ? ` (program ${row!.platform_ref})` : "";
+  return (
+    <div className="mb-3 rounded-md bg-background px-3 py-2 text-sm">
+      {code === "program_created" ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <span>Frequency program created{program}{when ? ` ${when}` : ""}. <span className="text-muted">Waiting for an operator to validate it.</span></span>
+          {editable && <ValidateProgram titleId={titleId} />}
+        </div>
+      ) : (
+        <p>Frequency program validated{program}{row!.updated_by ? ` by ${row!.updated_by}` : ""}{when ? ` on ${when}` : ""}.</p>
       )}
     </div>
   );

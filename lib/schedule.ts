@@ -228,23 +228,15 @@ async function trackerInfo(items: EpgItem[]) {
 export type RecentTitle = {
   id: string; title: string; series: string | null; season: number | null; episode: number | null;
   releaseDate: string | null; licensor: string | null;
+  frequencyUrl: string | null; // the video's details page in Frequency Studio, once its program exists
 };
 
-// The newest titles available to a channel, per the tracker: titles of the series that air on the channel this
-// week, plus everything from the channel's own licensor. Released by the end of the week shown (so past weeks list
-// what was new then), newest first.
+// The newest titles of the series in the channel's programming protocol (protocol series linked to a tracker
+// series). Channels without a protocol fall back to the series airing this week plus the channel's own licensor.
+// Released by the end of the week shown (so past weeks list what was new then), newest first.
 export async function recentChannelTitles(slug: ChannelSlug, airings: Airing[], until: string, limit = 25): Promise<RecentTitle[]> {
   await requireUser();
-  const ids = [...new Set(airings.map((a) => a.titleId).filter((x): x is string => !!x))];
-  const [seriesRes, licRes] = await Promise.all([
-    ids.length ? db().from("titles").select("series_id").in("id", ids.slice(0, 500)).not("series_id", "is", null) : { data: [], error: null },
-    db().from("licensors").select("id").ilike("name", CHANNELS[slug].primaryLicensor).is("deleted_at", null).limit(1),
-  ]);
-  if (seriesRes.error) throw new Error(seriesRes.error.message);
-  if (licRes.error) throw new Error(licRes.error.message);
-  const seriesIds = [...new Set((seriesRes.data ?? []).map((r) => r.series_id as string))];
-  const licensorId = licRes.data?.[0]?.id as string | undefined;
-  const or = [seriesIds.length && `series_id.in.(${seriesIds.join(",")})`, licensorId && `licensor_id.eq.${licensorId}`].filter(Boolean).join(",");
+  const or = (await protocolSeriesFilter(slug)) ?? (await airingSeriesFilter(slug, airings));
   if (!or) return [];
 
   const { data, error } = await db()
@@ -267,8 +259,53 @@ export async function recentChannelTitles(slug: ChannelSlug, airings: Airing[], 
     const r = await db().from("series").select("id, name").in("id", sIds);
     for (const s of r.data ?? []) names.set(s.id as string, s.name as string);
   }
+  const urls = new Map<string, string>();
+  if (rows.length) {
+    const r = await db().from("title_platforms").select("title_id, platform_url, platform:platforms!inner(slug)")
+      .eq("platform.slug", "frequency").in("title_id", rows.map((x) => x.id)).not("platform_url", "is", null);
+    if (r.error) throw new Error(r.error.message);
+    // The stored link opens the video's linear program; swap that part for the video's General (details) page.
+    for (const x of r.data ?? []) urls.set(x.title_id as string, (x.platform_url as string).replace(/\/linear(\/.*)?$/, "/general"));
+  }
   return rows.map((r) => ({
     id: r.id, title: r.title, series: r.series_id ? names.get(r.series_id) ?? null : null,
     season: r.season_number, episode: r.episode_number, releaseDate: r.release_date?.slice(0, 10) ?? null, licensor: r.licensor?.name ?? null,
+    frequencyUrl: urls.get(r.id) ?? null,
   }));
+}
+
+// The tracker series of the channel's programming protocol, as a titles filter. Null when the channel has no protocol.
+async function protocolSeriesFilter(slug: ChannelSlug): Promise<string | null> {
+  const ch = await db().from("channels").select("id").eq("frequency_channel_id", CHANNELS[slug].frequencyId).maybeSingle();
+  if (ch.error) throw new Error(ch.error.message);
+  if (!ch.data) return null;
+  const p = await db().from("programming_protocols").select("id").eq("channel_id", ch.data.id).maybeSingle();
+  if (p.error) throw new Error(p.error.message);
+  if (!p.data) return null;
+  const s = await db().from("protocol_series").select("name, series_id").eq("protocol_id", p.data.id);
+  if (s.error) throw new Error(s.error.message);
+  const rows = (s.data ?? []) as { name: string; series_id: string | null }[];
+  // A protocol series uses its linked tracker series; unlinked ones are matched by name (exact first, else similar).
+  const matched = await Promise.all(rows.filter((r) => !r.series_id).map(async (r) => {
+    const m = await db().from("series").select("id, name").ilike("name", seriesPattern(r.name)).is("deleted_at", null);
+    if (m.error) throw new Error(m.error.message);
+    const found = (m.data ?? []) as { id: string; name: string }[];
+    return (found.find((x) => x.name.toLowerCase() === r.name.toLowerCase()) ?? found[0])?.id ?? null;
+  }));
+  const ids = [...new Set([...rows.map((r) => r.series_id), ...matched].filter((x): x is string => !!x))];
+  return ids.length ? `series_id.in.(${ids.join(",")})` : "";
+}
+
+// Fallback: series airing this week plus everything from the channel's own licensor.
+async function airingSeriesFilter(slug: ChannelSlug, airings: Airing[]): Promise<string> {
+  const ids = [...new Set(airings.map((a) => a.titleId).filter((x): x is string => !!x))];
+  const [seriesRes, licRes] = await Promise.all([
+    ids.length ? db().from("titles").select("series_id").in("id", ids.slice(0, 500)).not("series_id", "is", null) : { data: [], error: null },
+    db().from("licensors").select("id").ilike("name", CHANNELS[slug].primaryLicensor).is("deleted_at", null).limit(1),
+  ]);
+  if (seriesRes.error) throw new Error(seriesRes.error.message);
+  if (licRes.error) throw new Error(licRes.error.message);
+  const seriesIds = [...new Set((seriesRes.data ?? []).map((r) => r.series_id as string))];
+  const licensorId = licRes.data?.[0]?.id as string | undefined;
+  return [seriesIds.length && `series_id.in.(${seriesIds.join(",")})`, licensorId && `licensor_id.eq.${licensorId}`].filter(Boolean).join(",");
 }

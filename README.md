@@ -39,13 +39,7 @@ those parts inside `<Suspense>`, and queries in `lib/queries.ts` always run per 
 
 ## Importing from the Master Tracker
 
-```bash
-npm run import:mt -- licensors   # then series, then titles, then renamed
-npm run import:mt -- titles --limit 5 --dry-run   # preview the SQL
-```
-
-Needs `MASTER_TRACKER_ID` and `GOOGLE_SHEETS_API_KEY` in `.env`. Columns are matched by
-header name and rows are upserted, so re-running is safe.
+The one-time Master Tracker → database copy is not part of this project; it lives in a separate local-only folder.
 
 ## Keep-alive
 

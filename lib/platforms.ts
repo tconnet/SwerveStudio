@@ -13,6 +13,7 @@ export type TitlePlatform = {
   platform: { id: string; slug: string; name: string };
   status: { id: string; code: string; label: string } | null; // null: not tracked
   platform_ref: string | null;
+  platform_url: string | null; // link to the title on the platform (Frequency: its program page)
   live_on: string | null;
   removed_on: string | null;
   notes: string | null;
@@ -55,7 +56,7 @@ export function resolvePlatformStatus(platforms: Platform[], platform: unknown, 
 export async function getTitlePlatforms(titleId: string): Promise<{ platforms: TitlePlatform[]; history: PlatformEvent[] }> {
   const [platforms, rows, events] = await Promise.all([
     listPlatforms(),
-    db().from("title_platforms").select("platform_id, status_id, platform_ref, live_on, removed_on, notes, updated_at, updated_by, updated_source").eq("title_id", titleId),
+    db().from("title_platforms").select("platform_id, status_id, platform_ref, platform_url, live_on, removed_on, notes, updated_at, updated_by, updated_source").eq("title_id", titleId),
     db().from("title_platform_events").select("platform_id, from_status_id, to_status_id, changed_at, changed_by, source").eq("title_id", titleId).order("changed_at", { ascending: false }).limit(100),
   ]);
   if (rows.error) dbError(rows.error);
@@ -76,7 +77,7 @@ export async function getTitlePlatforms(titleId: string): Promise<{ platforms: T
       return {
         platform: { id: p.id, slug: p.slug, name: p.name },
         status: s ? { id: s.id, code: s.code, label: s.label } : null,
-        platform_ref: r?.platform_ref ?? null, live_on: r?.live_on ?? null, removed_on: r?.removed_on ?? null, notes: r?.notes ?? null,
+        platform_ref: r?.platform_ref ?? null, platform_url: r?.platform_url ?? null, live_on: r?.live_on ?? null, removed_on: r?.removed_on ?? null, notes: r?.notes ?? null,
         updated_at: r?.updated_at ?? null, updated_by: r?.updated_by ?? null, updated_source: (r?.updated_source as UpdateSource) ?? null,
       };
     }),
@@ -89,7 +90,7 @@ export async function getTitlePlatforms(titleId: string): Promise<{ platforms: T
   };
 }
 
-export type StatusDetails = { platform_ref?: string | null; live_on?: string | null; removed_on?: string | null; notes?: string | null };
+export type StatusDetails = { platform_ref?: string | null; platform_url?: string | null; live_on?: string | null; removed_on?: string | null; notes?: string | null };
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 function checkDetails(d: StatusDetails) {
@@ -99,6 +100,7 @@ function checkDetails(d: StatusDetails) {
   if (d.live_on && d.removed_on && d.removed_on < d.live_on) errors.removed_on = "Can't be before the live date.";
   if (d.notes && String(d.notes).length > 1000) errors.notes = "At most 1,000 characters.";
   if (d.platform_ref && String(d.platform_ref).length > 200) errors.platform_ref = "At most 200 characters.";
+  if (d.platform_url && (!/^https:\/\/\S+$/.test(String(d.platform_url).trim()) || String(d.platform_url).length > 500)) errors.platform_url = "An https:// link, at most 500 characters.";
   if (Object.keys(errors).length) throw new ApiError(400, "Some fields are invalid.", errors);
 }
 
@@ -136,7 +138,7 @@ export async function setPlatformStatus(opts: {
   }
 
   const extra: Record<string, string | null> = {};
-  for (const k of ["platform_ref", "live_on", "removed_on", "notes"] as const)
+  for (const k of ["platform_ref", "platform_url", "live_on", "removed_on", "notes"] as const)
     if (k in details) extra[k] = details[k] === "" || details[k] == null ? null : String(details[k]).trim();
   const rows = ids.map((title_id) => ({ title_id, platform_id: platform.id, status_id: status.id, updated_by: opts.by, updated_source: opts.source, ...extra }));
   for (let i = 0; i < rows.length; i += 500) {

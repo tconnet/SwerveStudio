@@ -40,7 +40,8 @@ export async function authorize(request: Request, role: "viewer" | "editor" = "e
   if (header) {
     const key = process.env.STUDIO_API_KEY;
     const token = header.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
-    if (!key || !token || !timingSafeEqual(digest(token), digest(key))) throw new ApiError(401, "Invalid API key.");
+    if (!key) throw new ApiError(401, "This server has no API key set (STUDIO_API_KEY).");
+    if (!token || !timingSafeEqual(digest(token), digest(key))) throw new ApiError(401, "Invalid API key.");
     return { by: "api-key" };
   }
   const user = await getCurrentUser();

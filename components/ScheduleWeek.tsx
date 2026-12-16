@@ -3,13 +3,14 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useMemo, useState, type ComponentProps } from "react";
-import { ScheduleCalendar, ScheduleLegend } from "@/components/ScheduleCalendar";
+import { programKey, ScheduleCalendar, ScheduleLegend } from "@/components/ScheduleCalendar";
 import type { AgeClass, Airing } from "@/lib/schedule-time";
 
-// The newest titles available to the channel (lib/schedule.ts recentChannelTitles).
+// The newest titles of the series in the channel's programming protocol (lib/schedule.ts recentChannelTitles).
 export type RecentTitle = {
   id: string; title: string; series: string | null; season: number | null; episode: number | null;
   releaseDate: string | null; licensor: string | null;
+  frequencyUrl: string | null;
 };
 
 // The show filter lives in the URL (?show=...) so it survives week changes and reloads. It's applied here in the
@@ -59,9 +60,25 @@ export function FilteredSchedule({ airings, recent, ...calendar }: Omit<Componen
 }) {
   const show = useShow();
   const [hovered, setHovered] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
   const shown = show ? airings.filter((a) => showOf(a) === show) : airings;
   const counts: Partial<Record<AgeClass, number>> = {};
   for (const a of shown) counts[a.ageClass] = (counts[a.ageClass] ?? 0) + 1;
+
+  // Search by episode or series title: its airings are highlighted in the calendar, and Recent episodes narrows to it.
+  const q = query.trim().toLowerCase();
+  const has = (...texts: (string | null | undefined)[]) => texts.some((t) => t?.toLowerCase().includes(q));
+  const found = useMemo(() => {
+    if (!q) return null;
+    const keys = new Set<string>();
+    let n = 0;
+    for (const a of shown) if (has(a.title, a.series)) { keys.add(programKey(a)); n++; }
+    return { keys, airings: n };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q, shown]);
+  const recentShown = q ? recent.filter((t) => has(t.title, t.series)) : recent;
+  const highlight = hovered ? new Set([hovered]) : found?.keys ?? null;
+
   return (
     <>
       <ScheduleLegend counts={counts} />
@@ -69,34 +86,62 @@ export function FilteredSchedule({ airings, recent, ...calendar }: Omit<Componen
         <p className="rounded-md bg-subtle px-3 py-2 text-sm text-muted">&ldquo;{show}&rdquo; doesn&apos;t air this week.</p>
       )}
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_17rem]">
-        <ScheduleCalendar airings={shown} highlight={hovered} {...calendar} />
-        <RecentEpisodes recent={recent} airings={shown} onHover={setHovered} />
+        <ScheduleCalendar airings={shown} highlight={highlight} {...calendar} />
+        <div className="space-y-3 xl:sticky xl:top-20">
+          <ScheduleSearch query={query} onChange={setQuery} airings={found?.airings ?? null} />
+          <RecentEpisodes recent={recentShown} airings={shown} onHover={setHovered} filtered={!!q} />
+        </div>
       </div>
     </>
   );
 }
 
+function ScheduleSearch({ query, onChange, airings }: { query: string; onChange: (q: string) => void; airings: number | null }) {
+  return (
+    <div className="rounded-lg border border-line bg-surface p-3">
+      <label htmlFor="schedule-search" className="text-sm font-semibold">Search</label>
+      <div className="relative mt-1.5">
+        <input
+          id="schedule-search" type="search" value={query} placeholder="Episode or series title"
+          onChange={(e) => onChange(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Escape") onChange(""); }}
+          className="w-full rounded-md border border-line bg-surface px-2 py-1 text-sm focus:border-accent focus:outline-none"
+        />
+      </div>
+      {airings !== null && (
+        <p className="mt-1.5 text-[11px] text-muted" aria-live="polite">
+          {airings ? `${airings} airing${airings === 1 ? "" : "s"} highlighted this week` : "Nothing matching airs this week"}
+        </p>
+      )}
+    </div>
+  );
+}
+
 // Newest titles for the channel. Hovering one highlights its airings in the calendar.
-function RecentEpisodes({ recent, airings, onHover }: { recent: RecentTitle[]; airings: Airing[]; onHover: (id: string | null) => void }) {
+function RecentEpisodes({ recent, airings, onHover, filtered }: {
+  recent: RecentTitle[]; airings: Airing[]; onHover: (id: string | null) => void; filtered?: boolean;
+}) {
   const aired = useMemo(() => {
     const m = new Map<string, number>();
     for (const a of airings) if (a.titleId) m.set(a.titleId, (m.get(a.titleId) ?? 0) + 1);
     return m;
   }, [airings]);
   return (
-    <aside className="rounded-lg border border-line bg-surface xl:sticky xl:top-20" onMouseLeave={() => onHover(null)}>
+    <aside className="rounded-lg border border-line bg-surface" onMouseLeave={() => onHover(null)}>
       <h3 className="border-b border-line px-3 py-2 text-sm font-semibold">Recent episodes</h3>
       {recent.length === 0 ? (
-        <p className="px-3 py-4 text-xs text-muted">No titles in the tracker for this channel yet.</p>
+        <p className="px-3 py-4 text-xs text-muted">{filtered ? "No recent episodes match." : "No titles in the tracker for this channel yet."}</p>
       ) : (
-        <ol className="max-h-[70vh] divide-y divide-line overflow-y-auto">
+        <ol className="max-h-[60vh] divide-y divide-line overflow-y-auto">
           {recent.map((t) => {
             const n = aired.get(t.id) ?? 0;
             const se = t.season != null && t.episode != null ? `S${t.season}E${t.episode}` : null;
             return (
               <li key={t.id}>
                 <Link
-                  href={`/titles-tracker/titles/${t.id}`}
+                  // The video in Frequency Studio when its program exists (as on QC programs), else the tracker title.
+                  href={t.frequencyUrl ?? `/titles-tracker/titles/${t.id}`}
+                  {...(t.frequencyUrl ? { target: "_blank", rel: "noreferrer", title: "Open in Frequency Studio" } : {})}
                   onMouseEnter={() => onHover(t.id)}
                   onFocus={() => onHover(t.id)}
                   onBlur={() => onHover(null)}

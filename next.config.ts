@@ -3,6 +3,13 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   /* config options here */
   cacheComponents: true,
+  // AI skills are read from ai-skills/<slug>/SKILL.md at request time (lib/ai-skills.ts): ship those files.
+  outputFileTracingIncludes: {
+    "/ai-skills": ["./ai-skills/**/*"],
+    "/ai-skills/*": ["./ai-skills/**/*"],
+    "/api/ai-skills": ["./ai-skills/**/*"],
+    "/api/ai-skills/*": ["./ai-skills/**/*"],
+  },
   partialPrefetching: true,
   async redirects() {
     return [

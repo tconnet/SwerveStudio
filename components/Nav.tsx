@@ -18,6 +18,7 @@ const NAV = [
   { href: "/titles-tracker/titles", label: "Titles Tracker", sections: ["/titles-tracker"] },
   { href: "/schedule", label: "Schedule", sections: ["/schedule"] },
   { href: "/vod", label: "VOD", sections: ["/vod"] },
+  { href: "/ai-skills", label: "AI skills", sections: ["/ai-skills"] },
 ];
 
 export function NavLinks() {

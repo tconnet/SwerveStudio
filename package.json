@@ -11,9 +11,7 @@
     "db:new": "supabase migration new",
     "db:status": "set -a && . ./.env && supabase migration list --db-url \"$SUPABASE_DB_URL\"",
     "db:password": "bash scripts/set-db-password.sh",
-    "import:mt": "node --env-file-if-exists=.env scripts/import-mt.mjs",
-    "users:create": "node --env-file-if-exists=.env scripts/create-user.mjs",
-    "import:platform-status": "node --env-file-if-exists=.env scripts/import-platform-status.mjs"
+    "users:create": "node --env-file-if-exists=.env scripts/create-user.mjs"
   },
   "private": true,
   "devDependencies": {

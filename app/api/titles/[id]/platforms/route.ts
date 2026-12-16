@@ -14,7 +14,7 @@ export const GET = handler<RouteContext<"/api/titles/[id]/platforms">>(async (re
     data: {
       platforms: platforms.map((p) => ({
         platform: p.platform.slug, name: p.platform.name, status: p.status?.code ?? null, status_label: p.status?.label ?? null,
-        platform_ref: p.platform_ref, live_on: p.live_on, removed_on: p.removed_on, notes: p.notes,
+        platform_ref: p.platform_ref, platform_url: p.platform_url, live_on: p.live_on, removed_on: p.removed_on, notes: p.notes,
         updated_at: p.updated_at, updated_by: p.updated_by, updated_source: p.updated_source,
       })),
       history,

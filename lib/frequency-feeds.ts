@@ -12,7 +12,8 @@ import { BUCKET, head, s3 } from "./wasabi";
 //
 // S3 credentials: FEEDS_AWS_ACCESS_KEY_ID / FEEDS_AWS_SECRET_ACCESS_KEY / FEEDS_AWS_REGION (.env locally, Vercel live),
 // optional FEEDS_S3_BUCKET (default swervetitles) and FEEDS_PUBLIC_BASE (the CloudFront address).
-// Media links are signed Wasabi links valid for 7 days, so feeds are republished daily (/api/cron/frequency-feeds).
+// A feed is written only when titles are sent to it (sendToFrequency) or it's published by hand (POST /api/frequency/feeds/:channel).
+// Media links are signed Wasabi links valid for 7 days, long enough for Frequency (it polls every 15 minutes) to download them.
 
 const FEEDS_BUCKET = process.env.FEEDS_S3_BUCKET || "swervetitles";
 const FEEDS_PREFIX = "metaFiles/Frequency/";
@@ -20,10 +21,10 @@ const PUBLIC_BASE = (process.env.FEEDS_PUBLIC_BASE || "https://d16xme4va98i57.cl
 const CATEGORY_SCHEME = "http://www.frequency.com/icd/category_scheme";
 
 export type Channel = {
-  id: string; slug: string; name: string; frequency_channel_id: number;
+  id: string; name: string; frequency_channel_id: number;
   feed_file: string | null; feed_enabled: boolean; feed_category: string | null;
 };
-const CHANNEL_COLS = "id, slug, name, frequency_channel_id, feed_file, feed_enabled, feed_category";
+const CHANNEL_COLS = "id, name, frequency_channel_id, feed_file, feed_enabled, feed_category";
 
 export const feedUrl = (c: Pick<Channel, "feed_file">) => (c.feed_file ? `${PUBLIC_BASE}/${FEEDS_PREFIX}${c.feed_file}` : null);
 export const feedsConfigured = () => !!(process.env.FEEDS_AWS_ACCESS_KEY_ID && process.env.FEEDS_AWS_SECRET_ACCESS_KEY);
@@ -47,8 +48,8 @@ export async function listChannels(): Promise<(Channel & { items: number; feed_u
   return (c.data as Channel[]).map((x) => ({ ...x, items: items.data.filter((i) => i.channel_id === x.id).length, feed_url: feedUrl(x) }));
 }
 
-export async function getChannel(slug: string): Promise<Channel | null> {
-  const r = await db().from("channels").select(CHANNEL_COLS).eq("slug", slug).maybeSingle();
+export async function getChannel(id: string): Promise<Channel | null> {
+  const r = await db().from("channels").select(CHANNEL_COLS).eq("id", id).maybeSingle();
   if (r.error) dbError(r.error);
   return r.data as Channel | null;
 }
@@ -221,7 +222,7 @@ export async function buildFeed(channel: Channel): Promise<{ xml: string; items:
 }
 
 export type PublishResult = {
-  channel: string; feed_url: string | null; items: number; problems: FeedProblem[]; published: boolean; error?: string;
+  channel: string; name: string; feed_url: string | null; items: number; problems: FeedProblem[]; published: boolean; error?: string;
 };
 
 // Builds the channel's feed and writes it to S3. Never throws for S3 trouble: the result says what happened,
@@ -237,7 +238,7 @@ export async function publishFeed(channel: Channel): Promise<PublishResult> {
 }
 
 async function upload(channel: Channel): Promise<PublishResult> {
-  const base = { channel: channel.slug, feed_url: feedUrl(channel) };
+  const base = { channel: channel.id, name: channel.name, feed_url: feedUrl(channel) };
   if (!channel.feed_enabled || !channel.feed_file) return { ...base, items: 0, problems: [], published: false, error: "This channel's feed isn't run by Swerve Studio." };
   const { xml, items, problems } = await buildFeed(channel);
   if (!feedsConfigured()) return { ...base, items, problems, published: false, error: "The feeds' S3 key isn't set (FEEDS_AWS_ACCESS_KEY_ID, FEEDS_AWS_SECRET_ACCESS_KEY), so the feed wasn't uploaded." };
@@ -248,17 +249,9 @@ async function upload(channel: Channel): Promise<PublishResult> {
     }));
     return { ...base, items, problems, published: true };
   } catch (e) {
-    console.error("Feed upload failed", channel.slug, (e as { name?: string }).name);
+    console.error("Feed upload failed", channel.name, (e as { name?: string }).name);
     return { ...base, items, problems, published: false, error: `Uploading to S3 failed (${(e as { name?: string }).name ?? "error"}).` };
   }
-}
-
-export async function publishAllFeeds(): Promise<PublishResult[]> {
-  const r = await db().from("channels").select(CHANNEL_COLS).eq("feed_enabled", true).order("name");
-  if (r.error) dbError(r.error);
-  const out: PublishResult[] = [];
-  for (const c of r.data as Channel[]) out.push(await publishFeed(c));
-  return out;
 }
 
 // Adds titles to their licensor's primary channel feed, marks them "In MRSS feed" for Frequency, and republishes the feed.
@@ -280,9 +273,11 @@ export async function sendToFrequency(titleIds: string[], by: string, source: Up
   const ins = await db().from("frequency_feed_items").upsert(rows, { onConflict: "title_id", ignoreDuplicates: true });
   if (ins.error) dbError(ins.error);
 
-  // Only titles Frequency doesn't have yet move to "In MRSS feed".
-  const { platform, status } = resolvePlatformStatus(await listPlatforms(), "frequency", "in_frequency");
-  const inFreq = await db().from("title_platforms").select("title_id").in("title_id", ids).eq("platform_id", platform.id).eq("status_id", status!.id);
+  // Only titles without a Frequency program yet move to "In MRSS feed" (Program created / validated are kept).
+  const platforms = await listPlatforms();
+  const { platform } = resolvePlatformStatus(platforms, "frequency", "in_feed");
+  const later = ["program_created", "program_validated"].map((code) => resolvePlatformStatus(platforms, "frequency", code).status!.id);
+  const inFreq = await db().from("title_platforms").select("title_id").in("title_id", ids).eq("platform_id", platform.id).in("status_id", later);
   if (inFreq.error) dbError(inFreq.error);
   const already = new Set(inFreq.data.map((x) => x.title_id));
   const toMark = ids.filter((id) => !already.has(id));

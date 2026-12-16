@@ -1,6 +1,6 @@
 # Swerve Studio API
 
-Create, update and delete licensors, series and titles, and generate VOD avails / MDU files. All endpoints take and return JSON. The app's Ingest page (`/titles-tracker/ingest`, tabs Title / Series / Licensor) uses the same rules.
+Create, update and delete licensors, series and titles, generate VOD avails / MDU files, and read or edit the channels' programming protocols. All endpoints take and return JSON. The app's Ingest page (`/titles-tracker/ingest`, tabs Title / Series / Licensor) uses the same rules.
 
 ## Authentication
 
@@ -129,6 +129,7 @@ Where each title is on each VOD platform (Roku, Sling, Fubo, Pluto, Tubi, Xumo, 
 | `status` | required: status code or label (e.g. `avails_sent` or `"Avails Sent"`), or `null` to stop tracking |
 | `title_ids` | required: Title GUIDs (up to 5,000) |
 | `platform_ref` | optional: the platform's own id for the title |
+| `platform_url` | optional: an https:// link to the title on the platform (Frequency: its program page) |
 | `live_on`, `removed_on` | optional: YYYY-MM-DD |
 | `notes` | optional, up to 1,000 characters |
 
@@ -142,7 +143,7 @@ curl -X PATCH https://swervestudio.vercel.app/api/platform-status \
 
 `GET /api/vod/titles` also filters by platform status: `?platform=roku&status=avails_sent`, or `status=untracked` for titles with no status there.
 
-**Importing from the Master Tracker.** `npm run import:platform-status` (add `-- --dry-run` to preview) reads the Titles tab's platform columns. The sheet is only read.
+**Imported from the Master Tracker.** Statuses were first imported from the Titles tab's platform columns by a one-time local script (the sheet is only read).
 - Values are matched to statuses by label. Unknown values are added as new statuses.
 - Re-running it updates only statuses that came from earlier imports; changes made in the app or API are kept.
 - A status removed in the app comes back if the sheet still has a value for it.
@@ -193,11 +194,16 @@ curl -X POST https://swervestudio.vercel.app/api/vod/generate \
 ## Frequency MRSS feeds
 
 Each licensor has a **primary channel** (`licensors.primary_channel_id` → `channels`). A channel whose feed is run by
-Swerve Studio (`channels.feed_enabled`; today only The Don Lemon Channel, `don-lemon-channel.xml`) has an MRSS file in
+Swerve Studio (`channels.feed_enabled`; today The Don Lemon Channel, `don-lemon-channel.xml`, and The Bulwark, `the-bulwark.xml`) has an MRSS file in
 S3 `swervetitles/metaFiles/Frequency/`, served at `https://d16xme4va98i57.cloudfront.net/metaFiles/Frequency/<file>`.
 It lists every title sent to the channel; Frequency polls it and ingests new items (`guid` = Title GUID).
-Sent titles get Frequency status **In MRSS feed** (unless already In Frequency). Media links are signed Wasabi links
-valid 7 days, so the feeds are republished daily by `/api/cron/frequency-feeds` (Vercel Cron, `CRON_SECRET`).
+Frequency statuses, in order: **Not in Frequency** → **In MRSS feed** (set when a title is sent to its channel's feed) →
+**Program created** (set by the ingest when the Frequency program exists: `PATCH /api/platform-status` with
+`{"platform": "frequency", "status": "program_created", "platform_ref": "<program id>", "platform_url": "https://studio.frequency.com/manage/6835718968521935611/videos/<video id>/linear/<program id>", "title_ids": ["<Title GUID>"]}`) →
+**Program validated** (set by an operator on **Titles Tracker → QC programs**, where new ad breaks can be entered and are saved to the title, or with Validate program on the title page).
+Sending a title again never moves it back from Program created / validated. A feed is only written when titles are
+sent to it (or published by hand with `POST /api/frequency/feeds/:channel`); there is no scheduled republish. Media links
+are signed Wasabi links valid 7 days, enough for Frequency, which polls the feed every 15 minutes.
 Meidas Touch Network and Swerve Sports Talk feeds are still written by Trey's job, so they're not enabled here.
 
 | Method | Path | Does |
@@ -208,8 +214,65 @@ Meidas Touch Network and Swerve Sports Talk feeds are still written by Trey's jo
 | GET | `/api/frequency/feeds/:channel` | the feed XML as it would be published now; nothing is uploaded (viewer) |
 | POST | `/api/frequency/feeds/:channel` | builds and uploads the feed |
 
-The publish result: `{ channel, feed_url, items, problems: [{ title_id, title, error }], published, error? }`.
+`:channel` is the channel's `id` from `GET /api/frequency/feeds`.
+
+The publish result: `{ channel (the channel id), name, feed_url, items, problems: [{ title_id, title, error }], published, error? }`.
 Titles missing their video or thumbnail in Wasabi, a rating, or a synopsis are left out of the feed and listed in `problems`.
+
+## Programming protocols
+
+The rules Claude follows when it builds a channel's Frequency schedule: fixed blocks, series targets and hard rules.
+Edited on **Schedule → Edit Programming Protocol** (`/schedule/<channel>/protocol`). `:channel` is the Schedule name
+(`don-lemon`, `bulwark`, …) or the Frequency channel id (`1741`). Reading needs any signed-in user or the API key;
+changes need the editor role or the API key.
+
+| Method | Path | Does |
+|---|---|---|
+| GET | `/api/schedule/protocols` | lists the channels that have a protocol |
+| GET | `/api/schedule/protocols/:channel` | **the whole protocol**: download it before every schedule run |
+| POST | `/api/schedule/protocols/:channel` | starts an empty protocol for a channel that has none |
+| PATCH | `/api/schedule/protocols/:channel` | settings: `active`, `fallback`, `spacing`, `operator_email` (emailed when the schedule falls back to the library), `default_tolerance_min`, `max_change_pct`, `recompute_hours`, `default_shelf_days` (3), `default_ext_shelf_days` (used for series that leave theirs blank; empty = none), `hard_rules`, `upkeep_steps`, `how_it_works` (lists: arrays, or one item per line), `links` ([{label, url}]) |
+| POST | `/api/schedule/protocols/:channel/series` | adds a series (`key`, `name` required) |
+| PATCH | `/api/schedule/protocols/:channel/series/:series` | changes a series (`:series` = its key, e.g. `hot-topics`) |
+| DELETE | `/api/schedule/protocols/:channel/series/:series` | removes a series; refused while a fixed block uses it |
+| POST | `/api/schedule/protocols/:channel/blocks` | adds a fixed block |
+| PATCH / DELETE | `/api/schedule/protocols/:channel/blocks/:id` | changes / removes a fixed block |
+
+**The download** (`GET /api/schedule/protocols/:channel`) returns `{ data }` with:
+
+- `settings`, `hard_rules`, `how_it_works`, `upkeep_steps`, and `updated_at` (when anything in the protocol last changed);
+- `series`: each series by `key` with `target`, active `boost`, `effective_target`, `fixed_airings`, `flexible_airings`,
+  `shelf_days`, `ext_shelf_days` (as set; blank = the protocol default), `effective_shelf_days` / `effective_ext_shelf_days` (what to schedule by: the extended shelf life is used when content within the shelf life is thin, usually weekends and Mondays, before the fallback), `curve` (% by day of age, day 1 = release day),
+  `dayparts`, `live_program` and `placeholder` (`program_id`, `length_min`, `now_inside`), and the weekly `review`;
+- `fixed_blocks`: `name`, `days` (`mon` … `sun`), `start` / `end` (HH:MM ET; `crosses_midnight`), `start_tolerance_min`,
+  `length_min` (`length_exact` false when it includes Regular Episodes or a program with no length on file) and
+  `programs` in play order: `type` (`live`, `placeholder`, `episode`), `series`, `program_id` (null for `episode`:
+  air the newest episode), `planned_start`, `length_min`, and `problem` when the program can't be placed without guessing;
+- `fixed_blocks_by_day`: each weekday's blocks in order; everything else is flexible time.
+
+**Series fields** (PATCH sends only what changes; empty clears): `name`, `key`, `target`, `shelf_days` (blank = no
+limit), `ext_shelf_days`, `curve` (one value per day up to the extended shelf life; changing `shelf_days` alone resizes
+it), `dayparts`, `avg_length_min`, `episodes_per_week`, `note`, `boost_amount` + `boost_until` (YYYY-MM-DD) + `boost_note`,
+`live_program_id`, `live_length_min`, `placeholder_program_id`, `placeholder_length_min`, `placeholder_video_id`,
+`publishes`, `series_id` (Titles Tracker series). Written by the scheduled tasks:
+
+- 30-minute task, after swapping an episode into a placeholder: `{ "now_inside": "S2E23 · Episode title" }` (the time is stamped);
+- weekly review: `review_week`, `last_week_actual`, `last_week_target`, `rel_perf` (0.12 = +12%), `suggested_target`, `suggestion_why`.
+
+**Fixed block fields**: `name` (blank: made from the programs), `start` (`"21:00"`, ET) or `start_min`,
+`start_tolerance_min` (0–60, default the protocol's), `days` (`[1, 2, 3]` with 1 = Monday, or `["mon", "tue"]`),
+`programs` (`[{ "type": "placeholder", "series": "hot-topics" }, ...]`, replaces the whole list). A block that would
+overlap another one on any day is refused (409).
+
+## AI skills
+
+Instructions (SKILL.md files) that teach an AI how to do Swerve work, shown on **AI skills** (`/ai-skills`). Each is
+`ai-skills/<slug>/SKILL.md` in this repo (front matter: `name`, `description`). Reading needs any signed-in user or the API key.
+
+| Method | Path | Does |
+|---|---|---|
+| GET | `/api/ai-skills` | lists the skills: `slug`, `name`, `description`, `url` |
+| GET | `/api/ai-skills/:slug` | the skill's SKILL.md as Markdown (`?download=1` saves it as a file) |
 
 ## Errors
 
