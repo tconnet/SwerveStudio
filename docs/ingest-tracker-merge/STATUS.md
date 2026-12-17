@@ -13,6 +13,17 @@ it stays on the mini; less focus on the database/importer side. Superseded: the 
 Read as: the *tracker* leaves the mini. The ingest pipeline itself (`ingest_service.py`) still runs there and
 only reports into Studio. Confirmed by the owner 2026-12-17.
 
+### Pipeline patch for the cutover: written, NOT deployed
+
+Local branch `tconnet/studio-ingest-tracker` `7769531` in `~/Dev/swerve-ingest-platform-mini` (worktree
+`~/Dev/swerve-ingest-platform-studio-tracker`), cut from the mini's `codex/production-ingest-integration`
+`55d9b53` (fetched read-only over Tailscale). Not pushed anywhere; the mini is untouched.
+`INGEST_TRACKER_API=studio` points `tracker_failures.py` and `media_retention.py` at Studio's
+`/api/ingest-tracker/*`; unset, behavior is unchanged. Tests 80/80 (71 + 9 new). Live round trip against
+a local Studio on the dev project passed; test rows deleted. `test_staged_worker` and the two
+package-failure suites show 3 errors with and without the patch (they need `/Volumes/Swerve-Fast`).
+Hand-off prompt for a pipeline session given to the owner. Deploy waits for PR #4 to merge.
+
 ### PR opened: javirep/SwerveStudio#4 (owner approved, 2026-12-17)
 
 Base `main` `72f92c6`, head `tconnet:tconnet/ingest-tracker-studio` `e6af601`. Owner confirmed the reading
