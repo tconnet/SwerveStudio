@@ -3,6 +3,49 @@
 Coordination notes for the work in [README.md](README.md). Newest first.
 Each entry says what was run and what it returned. "Unverified" means not checked.
 
+## 2026-12-17
+
+### Direction: the whole Ingest Tracker moves into Studio, via a PR to Javi
+
+Owner, 2026-12-17: go with a PR (not a deployed fork); all of the tracker's work goes to Studio and none of
+it stays on the mini; less focus on the database/importer side. Superseded: the read-only mirror
+(`prototype_pipeline_state`, `/pipeline-prototype`) and the §7 "titles via Studio API" flow are parked.
+Read as: the *tracker* leaves the mini. The ingest pipeline itself (`ingest_service.py`) still runs there and
+only reports into Studio. Not confirmed with the owner.
+
+### PR branch built: `tconnet/ingest-tracker-studio` (`e6af601`, on fork only)
+
+Cut fresh from `origin/main` `72f92c6` (Javi's 4 commits since our last merge are included; no Deal ID
+workaround, no importer, no §7 changes). Worktree: `../swervestudio-ingest-tracker`.
+- Migration `20261217180000_ingest_tracker.sql`: new tables only. Applied to the dev project with
+  Javi's `20261217120000` (`db push`, dev ref checked). The remote-only `20261214210000` was copied in for
+  the push and removed again; it is not in the branch.
+- Imported the live tracker read-only (`/api/state`, `/api/activity` over Tailscale): 1,883 episodes,
+  441 failures (65 open), 1,000 activity entries. Not imported: 1 mock schedule slot.
+- **Studio summary matches the live tracker's `/api/summary` on every count** (total 1,883, open 118,
+  backlog 1,099, open failures 65, new in 7 days 220, unassigned 118, no program 56, no ad breaks 74).
+- API write paths tested on dev with a `zz-test` record (add, duplicate skip, patch, validation errors,
+  bulk, failure report + dedupe + resolve, delete). Test rows and their activity deleted afterwards.
+- Feed sync against the real feeds: first run 3 min 10 s (every row refreshed: the export has no
+  descriptions), then 8.4 s with 0 changes. Titles check ran. Unit tests 7/7; tsc, eslint, `next build` clean.
+- Screenshots of every page and the title-page panel taken with a temporary dev user (deleted).
+
+NOT verified:
+- **The Frequency sync has never run in Studio.** Dev has no `FREQUENCY_*` variables. Code mirrors the
+  mini's working search call; first real run will be on whatever environment has the credentials.
+- **No timer.** Syncs start after a tracker page is served, or via `POST /api/ingest-tracker/sync`.
+  Not added: `vercel.json` cron (a 15-minute cron fails deploys on Vercel Hobby; Javi's plan unknown).
+- "Updated in MT" now means "a Titles Tracker title has this GUID", not the Google Sheet. Imported ticks
+  are kept; on Javi's production the check is only as current as his titles.
+- Assignees are Studio users (editor/admin). Nobody is assigned in the live tracker today, so nothing lost.
+
+Cutover (after Javi merges; each step needs the owner's go):
+1. Javi runs the migration and the import script with `--project <his ref>` and the two `setval`s.
+2. Mini: point `tracker_failures.py` and `media_retention.py` at `/api/ingest-tracker/...` with the
+   Studio API key (small patch; the paths and the key header differ from the mini tracker's).
+3. Stop `local.ingest-tracker` on the mini; the `ingest-tracker` MCP tools then need a Studio-backed
+   replacement (not built).
+
 ## 2026-12-16
 
 ### Prototype branch merged with Javi's main; dev project migrated
