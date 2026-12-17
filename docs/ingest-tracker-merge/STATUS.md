@@ -11,9 +11,14 @@ Owner, 2026-12-17: go with a PR (not a deployed fork); all of the tracker's work
 it stays on the mini; less focus on the database/importer side. Superseded: the read-only mirror
 (`prototype_pipeline_state`, `/pipeline-prototype`) and the §7 "titles via Studio API" flow are parked.
 Read as: the *tracker* leaves the mini. The ingest pipeline itself (`ingest_service.py`) still runs there and
-only reports into Studio. Not confirmed with the owner.
+only reports into Studio. Confirmed by the owner 2026-12-17.
 
-### PR branch built: `tconnet/ingest-tracker-studio` (`e6af601`, on fork only)
+### PR opened: javirep/SwerveStudio#4 (owner approved, 2026-12-17)
+
+Base `main` `72f92c6`, head `tconnet:tconnet/ingest-tracker-studio` `e6af601`. Owner confirmed the reading
+below: the tracker leaves the mini; the pipeline stays there.
+
+### PR branch built: `tconnet/ingest-tracker-studio` (`e6af601`)
 
 Cut fresh from `origin/main` `72f92c6` (Javi's 4 commits since our last merge are included; no Deal ID
 workaround, no importer, no §7 changes). Worktree: `../swervestudio-ingest-tracker`.
