@@ -13,6 +13,15 @@ it stays on the mini; less focus on the database/importer side. Superseded: the 
 Read as: the *tracker* leaves the mini. The ingest pipeline itself (`ingest_service.py`) still runs there and
 only reports into Studio. Confirmed by the owner 2026-12-17.
 
+### Owner decisions on PR #4's two questions (2026-12-17)
+
+- **Frequency login:** the tracker uses Javi's existing `FREQUENCY_*` login. Future option, not built:
+  a separate tracker login (`INGEST_TRACKER_FREQUENCY_*`, falling back to Javi's), which would contain
+  lockouts and password changes, and would split the rate limit only if Frequency counts it per login.
+  Per login or per account is unknown.
+- **No cron.** Syncs run when the tracker is opened, from Sync now, or via `POST /api/ingest-tracker/sync`.
+  Overnight, nothing syncs until someone opens it.
+
 ### Pipeline patch for the cutover: written, NOT deployed
 
 Local branch `tconnet/studio-ingest-tracker` `7769531` in `~/Dev/swerve-ingest-platform-mini` (worktree
