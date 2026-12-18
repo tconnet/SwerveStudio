@@ -13,6 +13,16 @@ it stays on the mini; less focus on the database/importer side. Superseded: the 
 Read as: the *tracker* leaves the mini. The ingest pipeline itself (`ingest_service.py`) still runs there and
 only reports into Studio. Confirmed by the owner 2026-12-17.
 
+### Javi merged PR #4 into a new `developer` branch (seen 2026-12-17 evening)
+
+`origin/developer` = `72f92c6` + merge `e6b4973` of `e6af601` (merge tree identical to our commit) + his
+fix `dc35813`: `await connection()` in the Episodes filter layout, so its database read happens at
+request time, not while prerendering at build. That was our bug: our local `next build` passed only
+because `.env` was present and it read the dev DB at build. The other server components read the
+session first (`requireUser`/`getCurrentUser` call `io()`), so they aren't affected. PR #4 itself still
+shows OPEN against `main`; `main` is unchanged at `72f92c6`. Unknown: whether his database has the
+migration yet, and whether `developer` deploys anywhere.
+
 ### Owner decisions on PR #4's two questions (2026-12-17)
 
 - **Frequency login:** the tracker uses Javi's existing `FREQUENCY_*` login. Future option, not built:
